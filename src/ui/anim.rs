@@ -78,6 +78,8 @@ pub(crate) struct UiAnim {
     pub running: bool,
     last: f64,
     was_active: bool,
+    /// True while a screen transition (not HUD content) is still easing.
+    transition: bool,
     pub nodes: HashMap<String, NodeAnim>,
     pub screen_started: f64,
     pub exit: Option<Exit>,
@@ -150,14 +152,16 @@ impl UiState {
         self.anim.was_active
     }
 
-    /// Whether a capture request must wait: a screen transition is still
-    /// easing. HUD-only repaints (a live toast, the hotbar slide) animate the
-    /// same overlay with `Profile::None`, and deferring a screenshot for them
-    /// pushes the capture past the transient it was asked to record - the
-    /// unsecure-server toast is visible for 10 s, yet every `native-toast`
-    /// capture landed after it had expired. Menus keep the original wait.
+    /// Whether a capture request must wait: a *screen transition* is still
+    /// easing (an exit fade, a screen open/stagger, hover/press easing and
+    /// slider or switch value travel). HUD-only repaints - a live toast, the
+    /// hotbar selection slide - animate the same overlay but are content, and
+    /// deferring a capture for them pushed every `native-toast` shot past the
+    /// unsecure-server toast's 10 s lifetime, so the toast could never be
+    /// captured. `advance_animations` sets this flag only from transition
+    /// causes.
     pub fn capture_deferring(&self) -> bool {
-        self.screen.profile() != Profile::None && self.animating()
+        self.anim.transition
     }
 
     /// Advance the animation clock to `now` (seconds, monotonic). Returns
@@ -173,6 +177,11 @@ impl UiState {
         self.anim.now = now;
         self.anim_register_nodes();
         let profile = self.screen.profile();
+        // A transition, unlike HUD content (toasts, the hotbar slide), is what a
+        // capture waits for; see `capture_deferring`.
+        // Recomputed every frame: a settled screen stops deferring captures.
+        let mut transition = self.anim.exit.is_some()
+            || (profile != Profile::None && now < self.anim.screen_started + OPEN_SECS);
         let mut active = self.advance_toasts(now);
         if let Some(exit) = &self.anim.exit {
             if now - exit.started >= EXIT_SECS {
@@ -189,6 +198,7 @@ impl UiState {
         if profile == Profile::None && self.anim.nodes.is_empty() {
             let report = active || self.anim.was_active;
             self.anim.was_active = active;
+            self.anim.transition = transition;
             return report;
         }
         let hovered = if profile == Profile::None {
@@ -213,6 +223,7 @@ impl UiState {
             .or(hovered);
         if self.anim.hovered != hovered {
             active = true;
+            transition = true;
         }
         if let Some(id) = &hovered {
             self.anim.nodes.entry(id.clone()).or_insert(NodeAnim {
@@ -238,6 +249,7 @@ impl UiState {
                 entry.value = approach(entry.value, target, dt, VALUE_RATE);
                 if entry.value != target {
                     active = true;
+                    transition = true;
                 }
             }
         }
@@ -250,6 +262,7 @@ impl UiState {
             entry.press = approach(entry.press, press_target, dt, PRESS_RATE);
             if entry.hover != hover_target || entry.press != press_target {
                 active = true;
+                transition = true;
             }
             let born = if profile == Profile::Panel {
                 started
@@ -258,14 +271,17 @@ impl UiState {
             };
             if now < born + OPEN_SECS {
                 active = true;
+                transition = true;
             }
         }
         if profile == Profile::Panel && now < started + OPEN_SECS {
             active = true;
+            transition = true;
         }
         self.anim.hovered = hovered;
         let report = active || self.anim.was_active;
         self.anim.was_active = active;
+        self.anim.transition = transition;
         report
     }
 
@@ -288,6 +304,7 @@ impl UiState {
         self.anim.hovered = None;
         self.anim.screen_started = self.anim.now;
         self.anim.was_active = true;
+        self.anim.transition = true;
     }
 
     /// Called at the start of every overlay emit: give unseen nodes of

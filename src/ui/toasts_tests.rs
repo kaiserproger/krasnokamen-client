@@ -301,7 +301,20 @@ fn capture_deferring_ignores_a_live_toast_in_play() {
         !ui.capture_deferring(),
         "a live toast is HUD content, not a screen transition: deferring the capture loses it"
     );
-    ui.screen = Screen::Pause;
-    ui.advance_animations(2.);
-    assert!(ui.capture_deferring(), "a menu transition still waits");
+    // The hotbar selection slide is HUD content too: it repaints the overlay but
+    // must not defer a capture either.
+    ui.selected_slot = 2;
+    ui.anim_hotbar_changed(0);
+    ui.advance_animations(1.6);
+    assert!(ui.animating());
+    assert!(
+        !ui.capture_deferring(),
+        "the hotbar slide is HUD content, not a transition"
+    );
+    ui.transition(Screen::Pause);
+    // Within OPEN_SECS of the screen change the panel is still entering.
+    ui.advance_animations(1.65);
+    assert!(ui.capture_deferring(), "a menu open transition waits");
+    ui.advance_animations(9.);
+    assert!(!ui.capture_deferring(), "a settled menu stops deferring");
 }
