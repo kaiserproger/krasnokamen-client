@@ -3682,7 +3682,7 @@ impl UiState {
                 )?;
             }
         }
-        Ok(())
+        self.paint_toasts(content, out, transform)
     }
     /// The darkness vignette lies under the whole HUD. Its dedicated overlay
     /// partition multiplies the frame by `1 - texel * colour`, so the quad
