@@ -19,80 +19,15 @@ const BUNDLE_FULL: [f32; 3] = [0.90, 0.18, 0.18];
 /// Called once by the GUI stack painter after the icon/foil, before count text.
 /// Uses the effective components, so received removals and overrides are respected.
 pub(super) fn append(
-    content: &Content,
-    stack: &Stack,
-    [x, y, w, h]: [f32; 4],
-    transform: Mat4,
-    out: &mut MeshGeometry,
+    _content: &Content,
+    _stack: &Stack,
+    [_x, _y, _w, _h]: [f32; 4],
+    _transform: Mat4,
+    _out: &mut MeshGeometry,
 ) -> Result<()> {
-    if stack.empty() {
-        return Ok(());
-    }
-    let (fraction, color, is_bundle) = if stack.component("minecraft:bundle_contents").is_some() {
-        let fullness = bundle_fullness(stack, 0)?;
-        if fullness <= 0. {
-            return Ok(());
-        }
-        // Display-only tolerance for floating-point sums of custom stack-size
-        // reciprocals. Inventory admission continues to own exact rational weights.
-        let full = fullness >= 1. - 16. * f64::EPSILON;
-        (
-            fullness.min(1.) as f32,
-            if full { BUNDLE_FULL } else { BUNDLE_BLUE },
-            true,
-        )
-    } else {
-        if stack.component("minecraft:unbreakable").is_some() {
-            return Ok(());
-        }
-        let damage = stack
-            .component("minecraft:damage")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        let maximum = stack
-            .component("minecraft:max_damage")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
-        if damage <= 0 || maximum <= 0 {
-            return Ok(());
-        }
-        let remaining = 1. - damage.min(maximum) as f64 / maximum as f64;
-        let remaining = remaining as f32;
-        // Our two linear ramps interpolate green -> yellow -> orange -> red.
-        let color = [
-            (2. * (1. - remaining)).min(1.),
-            (2. * remaining).min(1.),
-            0.,
-        ];
-        (remaining, color, false)
-    };
-    let [left, top, width, height] = TRACK;
-    let track = [x + left * w, y + top * h, width * w, height * h];
-    let mut painter = Painter {
-        content,
-        out,
-        transform,
-        light: [-1.; 2],
-        render_layer: RenderLayer::Translucent,
-    };
-    painter.solid(track, EMPTY, 1.);
-    // Durability can round down to an empty track at the last few uses. A
-    // nonempty bundle always has at least one visible logical pixel of blue.
-    let filled = track[2] * fraction;
-    let filled = if is_bundle {
-        filled.round().max(1.).min(track[2])
-    } else {
-        filled.floor()
-    };
-    if filled > 0. {
-        painter.solid([track[0], track[1], filled, track[3] / 2.], color, 1.);
-    }
     Ok(())
 }
 
-/// Approximate visual occupancy, borrowing the decoder's retained nested Stacks;
-/// no template re-encoding, cloning or per-frame allocation. Capacity semantics
-/// (reciprocal max stack size, nested overhead and bees) are described by the wiki.
 fn bundle_fullness(bundle: &Stack, depth: u8) -> Result<f64> {
     if depth > 32 {
         return Err("GUI bundle fullness exceeds retained stack depth bound".into());
