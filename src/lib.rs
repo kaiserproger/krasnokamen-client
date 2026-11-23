@@ -1033,7 +1033,13 @@ impl App {
         let prepare_ms = prepare_start.elapsed().as_secs_f64() * 1000.;
         // Wait for the UI owner's existing redraws to finish its transition.
         let capture = match capture {
-            Some(request) if self.session.ui.as_ref().is_some_and(|ui| ui.animating()) => {
+            Some(request)
+                if self
+                    .session
+                    .ui
+                    .as_ref()
+                    .is_some_and(|ui| ui.capture_deferring()) =>
+            {
                 self.pending_capture = Some(request);
                 None
             }

@@ -150,6 +150,16 @@ impl UiState {
         self.anim.was_active
     }
 
+    /// Whether a capture request must wait: a screen transition is still
+    /// easing. HUD-only repaints (a live toast, the hotbar slide) animate the
+    /// same overlay with `Profile::None`, and deferring a screenshot for them
+    /// pushes the capture past the transient it was asked to record - the
+    /// unsecure-server toast is visible for 10 s, yet every `native-toast`
+    /// capture landed after it had expired. Menus keep the original wait.
+    pub fn capture_deferring(&self) -> bool {
+        self.screen.profile() != Profile::None && self.animating()
+    }
+
     /// Advance the animation clock to `now` (seconds, monotonic). Returns
     /// whether the retained overlay must be re-emitted this frame.
     pub fn advance_animations(&mut self, now: f64) -> bool {
