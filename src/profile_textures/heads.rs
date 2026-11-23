@@ -73,18 +73,25 @@ impl HeadTextures {
         }
         if entries.skins.len() >= MAX_HEADS {
             // Retain failures as a negative cache, but never let them deny new demand.
-            let victim = *entries.skins.iter()
-                .min_by_key(|(_, entry)| (
-                    !matches!(entry.state, State::Failed), entry.last_access,
-                ))
-                .expect("full registry has an eviction candidate").0;
+            let victim = *entries
+                .skins
+                .iter()
+                .min_by_key(|(_, entry)| (!matches!(entry.state, State::Failed), entry.last_access))
+                .expect("full registry has an eviction candidate")
+                .0;
             entries.skins.remove(&victim);
-            entries.pending.retain(|request|
-                request.target != ProfileTextureTarget::Head(victim));
+            entries
+                .pending
+                .retain(|request| request.target != ProfileTextureTarget::Head(victim));
         }
-        entries.skins.insert(key, Entry {
-            state: State::Pending, generation: access, last_access: access,
-        });
+        entries.skins.insert(
+            key,
+            Entry {
+                state: State::Pending,
+                generation: access,
+                last_access: access,
+            },
+        );
         entries.pending.push_back(ProfileTextureRequest {
             target: ProfileTextureTarget::Head(key),
             generation: access,
@@ -109,14 +116,18 @@ impl HeadTextures {
             return;
         };
         let mut entries = self.0.lock();
-        if entries.skins.get(&key).is_some_and(|entry|
-            entry.generation == request.generation && matches!(entry.state, State::Pending))
-        {
+        if entries.skins.get(&key).is_some_and(|entry| {
+            entry.generation == request.generation && matches!(entry.state, State::Pending)
+        }) {
             entries.pending.push_front(request);
         }
     }
     pub(crate) fn is_current(&self, key: &[u8; 32], generation: u64) -> bool {
-        self.0.lock().skins.get(key).is_some_and(|entry| entry.generation == generation)
+        self.0
+            .lock()
+            .skins
+            .get(key)
+            .is_some_and(|entry| entry.generation == generation)
     }
     pub(crate) fn fail(&self, key: &[u8; 32], generation: u64) {
         if let Some(entry) = self.0.lock().skins.get_mut(key)
@@ -195,7 +206,9 @@ mod tests {
     }
 
     fn key(request: &ProfileTextureRequest) -> [u8; 32] {
-        let ProfileTextureTarget::Head(key) = request.target else { panic!() };
+        let ProfileTextureTarget::Head(key) = request.target else {
+            panic!()
+        };
         key
     }
 
@@ -204,7 +217,12 @@ mod tests {
         let heads = HeadTextures::default();
         assert!(heads.skin(&profile(0)).is_err());
         let ready = heads.pop_request().unwrap();
-        let skin = TextureRegion { uv: [0., 0., 1., 1.], layer: 1, width: 64, height: 64 };
+        let skin = TextureRegion {
+            uv: [0., 0., 1., 1.],
+            layer: 1,
+            width: 64,
+            height: 64,
+        };
         assert!(heads.publish(&key(&ready), ready.generation, skin));
         let mut failed = Vec::new();
         for index in 1..MAX_HEADS {
@@ -236,7 +254,12 @@ mod tests {
         let new_generation = heads.0.lock().skins[&key(&old)].generation;
         assert_ne!(old.generation, new_generation);
         heads.fail(&key(&old), old.generation);
-        let skin = TextureRegion { uv: [0., 0., 1., 1.], layer: 1, width: 64, height: 64 };
+        let skin = TextureRegion {
+            uv: [0., 0., 1., 1.],
+            layer: 1,
+            width: 64,
+            height: 64,
+        };
         assert!(!heads.publish(&key(&old), old.generation, skin));
         heads.retry(old);
         let entries = heads.0.lock();

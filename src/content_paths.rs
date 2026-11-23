@@ -167,7 +167,10 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    if existing.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
+    if existing
+        .as_ref()
+        .is_some_and(|m| m.file_type().is_symlink())
+    {
         return Err(io::Error::other(format!(
             "refusing destination symlink: {}",
             destination.display()
