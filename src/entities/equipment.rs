@@ -119,11 +119,6 @@ impl Cache {
             Some(stack) => self.wings_asset(stack, content)?,
             None => None,
         };
-        // D123Client negative control for MODEL-OPUS-15: the pre-e8fe40c2 behaviour the row
-        // reports - a worn elytra selects no back rig, so the wings are never drawn.
-        if wings.is_some() {
-            return Ok(());
-        }
         let (key, cape) = if wings.is_some() {
             ("minecraft:elytra#main", None)
         } else if let Some(cape) = profile.and_then(|p| p.cape) {
