@@ -114,14 +114,13 @@ impl Session {
         let Some(content) = &self.content else {
             return Ok(false);
         };
-        if let ProfileTextureTarget::Player(uuid) = &completion.target {
-            if self
+        if let ProfileTextureTarget::Player(uuid) = &completion.target
+            && self
                 .entities
                 .player_profile(uuid)
                 .is_none_or(|p| p.generation != completion.generation)
-            {
-                return Ok(false);
-            }
+        {
+            return Ok(false);
         }
         if let ProfileTextureTarget::Head(key) = &completion.target
             && !content.head_textures.is_current(key, completion.generation)

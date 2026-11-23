@@ -1796,7 +1796,7 @@ mod tests {
                 .iter()
                 .map(|v| v.position[1])
                 .fold(f32::NEG_INFINITY, f32::max);
-            assert!(bottom >= 0. && bottom < 0.001, "{bottom}");
+            assert!((0.0..0.001).contains(&bottom), "{bottom}");
             assert!((top - 0.25).abs() < 0.001, "{top}");
         }
     }
