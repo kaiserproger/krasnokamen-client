@@ -28,6 +28,11 @@ pub(super) fn append(
     if stack.empty() {
         return Ok(());
     }
+    // D123Client negative control for MODEL-ITEM-BARS: the pre-e8fe40c2 behaviour the row
+    // reports - no durability or bundle bar is emitted anywhere in the GUI.
+    if true {
+        return Ok(());
+    }
     let (fraction, color, is_bundle) = if stack.component("minecraft:bundle_contents").is_some() {
         let fullness = bundle_fullness(stack, 0)?;
         if fullness <= 0. {
