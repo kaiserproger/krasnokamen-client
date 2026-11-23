@@ -1234,9 +1234,13 @@ pub(super) fn root_matrix(
         .death_tick
         .filter(|_| matches!(binding.style, RootStyle::Living | RootStyle::SulfurCube))
     {
-        let a = ((tick.saturating_sub(death) as f32 + partial) / 20.).clamp(0., 1.);
         let vanilla = 1. - clip.map_or(0., |clip| clip.replace);
-        matrix *= Mat4::from_rotation_z(a.sqrt() * std::f32::consts::FRAC_PI_2 * vanilla);
+        matrix *= death_tilt(
+            &entity.type_name,
+            tick.saturating_sub(death),
+            partial,
+            vanilla,
+        );
     }
     if let Some(clip) = clip {
         matrix *= clip.about(super::clip_pose::FEET);
