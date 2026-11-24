@@ -361,9 +361,9 @@ impl Session {
             "damage":stack.component("minecraft:damage").and_then(Value::as_i64).unwrap_or(0),"max_damage":stack.component("minecraft:max_damage").and_then(Value::as_i64).unwrap_or(0),"foil":foil,"enchantments":enchantments,"origin":"server_observed"})
     }
     pub fn observation(&self) -> Observation {
-        let entities = self
-            .entities
-            .observation(None, 512, self.world_tick, self.presentation_partial);
+        let entities =
+            self.entities
+                .observation(None, 512, self.world_tick, self.presentation_partial);
         let blocks = self.nearby_blocks();
         let truncated = blocks.len() > 128 || entities["truncated"].as_bool().unwrap_or(false);
         let data = json!({"phase":self.phase,"error":self.error,"server_status":self.status,
