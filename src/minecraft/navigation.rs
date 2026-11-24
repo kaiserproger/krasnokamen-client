@@ -467,27 +467,12 @@ impl Task {
             self.plan(session)?;
         }
         // Advance only on the observed pose, never on elapsed input duration.
-        let mut center_before_turn = false;
         while self.waypoint < self.planner.path.len() {
             let point = self.planner.path[self.waypoint];
             if horizontal_squared(p, point) <= 0.22 * 0.22
                 && (p[1] - point[1]).abs() <= 0.4
                 && session.player.grounded
             {
-                if let Some(next) = self.planner.path.get(self.waypoint + 1).copied() {
-                    let mut space = ReceivedSpace {
-                        session,
-                        colliders: &mut self.colliders,
-                    };
-                    // A near waypoint cannot permit cutting a collision corner.
-                    // Finish centering only while the planned segment is valid.
-                    if !self.planner.transition(&mut space, p, next)?
-                        && self.planner.transition(&mut space, point, next)?
-                    {
-                        center_before_turn = true;
-                        break;
-                    }
-                }
                 self.waypoint += 1;
                 self.best_distance = f64::INFINITY;
                 self.progress_tick = session.client_tick;
@@ -538,10 +523,7 @@ impl Task {
             session.input(InputIntent::Look { yaw, pitch: 0. })?;
         }
         let jump = session.player.grounded && point[1] - p[1] > 0.6001;
-        self.movement(
-            session,
-            [center_before_turn || distance > 0.12 * 0.12, jump],
-        )?;
+        self.movement(session, [distance > 0.12 * 0.12, jump])?;
         Ok(None)
     }
     fn movement(&mut self, session: &mut Session, next: [bool; 2]) -> Result<()> {
