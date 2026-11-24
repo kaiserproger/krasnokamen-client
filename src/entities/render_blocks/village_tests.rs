@@ -2928,6 +2928,140 @@ fn test_instance_scene_tracks_received_status_box_and_errors() {
     assert!(!failed.indices[EntityMaterial::TextSeeThrough as usize].is_empty());
 }
 
+/// The operator overlay is real product geometry that only some viewers ever see: the structure
+/// block's wire box (spectators, or a level-2 creative operator) and a test instance's red error
+/// cube. `wire`/`cube` used to stamp `u32::MAX` as the texture layer, which the presentation stream
+/// validator rejects, so the first overlay frame hard-failed the client with
+/// `invalid_mesh_vertex_or_texture_layer` and killed the session
+/// (CLIENT-OPERATOR-OVERLAY-HARD-FAIL). Both producers must pass the validation `sync_scene` runs
+/// before upload, against the ordinary atlas page count.
+#[test]
+fn operator_overlay_geometry_passes_the_presentation_stream_validator() {
+    // The atlas page count of a loaded 26.3 content set; `layers` only bounds `texture_layer`.
+    const ATLAS_LAYERS: u32 = 10;
+    let validate = |geometry: &DynamicGeometry, what: &str| {
+        let layers = geometry.indices.each_ref().map(Vec::as_slice);
+        crate::render::validate_dynamic_stream(&geometry.vertices, &layers, ATLAS_LAYERS)
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+        assert!(
+            geometry
+                .vertices
+                .iter()
+                .all(|v| v.texture_layer < ATLAS_LAYERS),
+            "{what}: an untextured vertex carries an atlas layer the validator only tolerates \
+             because it is in range"
+        );
+    };
+    let content = village_content(
+        "minecraft:structure_block",
+        "minecraft:structure_block",
+        BTreeMap::from([("mode".into(), "save".into())]),
+        vec![],
+    );
+    let mut store = super::super::Store::new();
+    store.activate_models(Arc::new(models_with(vec![])));
+    let position = [8, 64, -12];
+    place(&mut store, &content, position);
+    let (origin, camera) = camera_for(position);
+    let world = World::new(0, 256);
+    store
+        .apply_block_entity(
+            position,
+            7,
+            Arc::new(serde_json::json!({
+                "mode": "SAVE", "posX": 2, "posY": 1, "posZ": -2,
+                "sizeX": 3, "sizeY": 4, "sizeZ": 2
+            })),
+            Arc::from(&[10, 0][..]),
+            None,
+            &content,
+            2,
+        )
+        .unwrap();
+    let mut boxed = DynamicGeometry::default();
+    store
+        .append_static_block_geometry(
+            StaticBlockSceneFrame {
+                content: &content,
+                world: &world,
+                origin,
+                camera,
+                camera_rotation: [0., 0.],
+                radius: 32.,
+                scoping: false,
+                text_filtering: false,
+                operator_overlay_visible: true,
+                game_time: 0,
+                partial: 0.,
+                clock_environment: None,
+                sample_light: &|_| Ok(Some([7., 3.])),
+            },
+            &mut boxed,
+        )
+        .unwrap();
+    assert_eq!(boxed.indices[EntityMaterial::Lines as usize].len(), 72);
+    validate(&boxed, "structure overlay");
+
+    // A failed test instance draws its error cube for every viewer, not only the overlay viewer.
+    let mut content = village_content(
+        "minecraft:test_instance_block",
+        "minecraft:test_instance_block",
+        BTreeMap::new(),
+        vec![("minecraft:entity/beacon/beacon_beam", 9)],
+    );
+    content.set_registries(BTreeMap::from([(
+        "minecraft:test_instance".into(),
+        vec![(
+            "test:optional".into(),
+            serde_json::json!({"required": false, "padding": 2, "rotation": "clockwise_90"}),
+        )],
+    )]));
+    content.insert_test_font("minecraft:default", &serde_json::json!({"providers":[]}));
+    content.insert_test_resource("assets/minecraft/lang/en_us.json", b"{}");
+    let mut store = super::super::Store::new();
+    store.set_text_renderer(std::rc::Rc::new(TextRenderer::load(&content).unwrap()));
+    store.activate_models(Arc::new(models_with(vec![])));
+    place(&mut store, &content, position);
+    store
+        .apply_block_entity(
+            position,
+            7,
+            Arc::new(serde_json::json!({
+                "data": {"test": "test:optional", "size": [3, 4, 5],
+                         "rotation": "none", "status": "finished", "error_message": "failed"},
+                "errors": [{"pos": [9, 65, -12], "text": "failure"}],
+            })),
+            Arc::from(&[10, 0][..]),
+            None,
+            &content,
+            2,
+        )
+        .unwrap();
+    let mut failed = DynamicGeometry::default();
+    store
+        .append_static_block_geometry(
+            StaticBlockSceneFrame {
+                content: &content,
+                world: &world,
+                origin,
+                camera,
+                camera_rotation: [0., 0.],
+                radius: 32.,
+                scoping: false,
+                text_filtering: false,
+                operator_overlay_visible: false,
+                game_time: 0,
+                partial: 0.,
+                clock_environment: None,
+                sample_light: &|_| Ok(Some([7., 3.])),
+            },
+            &mut failed,
+        )
+        .unwrap();
+    assert!(!failed.indices[EntityMaterial::DebugFilledBox as usize].is_empty());
+    validate(&failed, "test instance error marker");
+}
+
 #[test]
 fn skull_parity_dragon_model_and_static_jaw() {
     // 26.3 DragonHeadModel.createHeadLayer / PartPose.scaled / setupAnim.
