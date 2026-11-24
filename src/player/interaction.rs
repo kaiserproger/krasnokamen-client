@@ -391,7 +391,7 @@ impl Player {
         if self.miss_delay > 0 {
             self.miss_delay -= 1;
         }
-        if !input.attack && input.attack_clicks == 0 {
+        if !input.attack {
             self.abort_break(out)?;
             self.miss_delay = 0;
         }
@@ -410,51 +410,29 @@ impl Player {
         // `Session::input` dispatches them once (vanilla `Minecraft.handleKeybinds`
         // drains them with `while (consumeClick())`), so the tick must not repeat
         // a key that is still held.
-        // Minecraft.handleKeybinds: each press since the last tick starts one
-        // attack (`startAttack`), then a still-held button continues mining.
-        if (input.attack || input.attack_clicks > 0) && self.miss_delay == 0 {
+        if input.attack && self.miss_delay == 0 {
             let target = self.raycast(world, content, entities, world_tick)?;
             if !self.last_input.attack {
-                for _ in 0..input.attack_clicks.max(1) {
-                    if self.miss_delay > 0 {
-                        break;
-                    }
-                    self.attack(
-                        target.clone(),
-                        world,
-                        content,
-                        inventory,
-                        entities,
-                        tick,
-                        out,
-                    )?;
-                }
+                self.attack(
+                    target.clone(),
+                    world,
+                    content,
+                    inventory,
+                    entities,
+                    tick,
+                    out,
+                )?;
             } else if let Some(Hit::Block(hit)) = target {
                 self.break_block(hit, world, content, inventory, entities, tick, out)?;
             } else {
                 self.abort_break(out)?;
             }
         }
-        if !input.attack && input.attack_clicks > 0 {
-            // continueAttack(false) for a press already released this tick.
-            self.abort_break(out)?;
-            self.miss_delay = 0;
-        }
-        // Each press starts one use (`startUseItem`); a held button repeats it
-        // once `use_delay` runs out.
-        let uses = input
-            .use_clicks
-            .max(u8::from(input.use_item && self.use_delay == 0));
-        if uses > 0 {
+        if input.use_item && self.use_delay == 0 {
             let target = self.raycast(world, content, entities, world_tick)?;
             let hand = u8::from(input.offhand);
-            for _ in 0..uses {
-                self.use_target(target.clone(), hand, resources, tick, world_tick, out)?;
-                self.use_delay = 4;
-                if self.using.is_some() {
-                    break;
-                }
-            }
+            self.use_target(target, hand, resources, tick, world_tick, out)?;
+            self.use_delay = 4;
         }
         Ok(())
     }
