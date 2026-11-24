@@ -1057,6 +1057,9 @@ impl Store {
         let Some(entity) = self.get(id) else {
             return Ok(());
         };
+        // Vanilla FallingBlockEntity and mc-core `falling.rs`: a no-gravity block skips the 0.04
+        // gravity term but its motion is still scaled by 0.98 air drag every tick, so the
+        // integrator runs for both and no separate no-gravity velocity source exists.
         let mut velocity = entity.physical.falling_velocity.unwrap_or(entity.velocity);
         if !boolean(models, entity, "DATA_NO_GRAVITY", false) {
             velocity[1] -= 0.04;

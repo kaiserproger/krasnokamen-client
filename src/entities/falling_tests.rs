@@ -115,13 +115,61 @@ fn falling_block_freeze_and_no_gravity_preserve_pose_until_a_step() {
     assert!((store.get(41).unwrap().transform.position[1] - 9.96).abs() < 1e-9);
     let entity = store.get_mut(41).unwrap();
     entity.metadata.insert(5, Metadata::Bool(true));
-    entity.velocity = [0.; 3];
+    // The stop arrives on the real path: SET_ENTITY_MOTION sets the received velocity and clears
+    // the client's integrator state, so a direct `entity.velocity` write would bypass the handler
+    // this fence is about. Body: entity id, then a zero LP vector (the single 0x00 byte).
+    let mut stop = crate::protocol::Writer::default();
+    stop.var(41);
+    stop.0.push(0);
+    store
+        .apply(
+            crate::protocol::packet_ids::play::clientbound::SET_ENTITY_MOTION,
+            &mut crate::protocol::Reader::new(&stop.0),
+            &content,
+            2,
+        )
+        .unwrap();
+    assert_eq!(store.get(41).unwrap().physical.falling_velocity, None);
     for tick in 3..=8 {
         store
             .tick_presentation(tick, false, &world, &content, 0)
             .unwrap();
     }
     assert!((store.get(41).unwrap().transform.position[1] - 9.96).abs() < 1e-9);
+}
+
+#[test]
+fn falling_block_no_gravity_keeps_air_drag_without_gravity() {
+    // mc-core `falling.rs` zeroes the gravity term for a no-gravity block and still scales its
+    // motion by 0.98 (`vel * 0.98` on every branch), so the client must keep integrating: a
+    // no-gravity block whose motion comes from the server drifts at the same rate as the server.
+    let (mut store, world, content) = fixture();
+    for tick in 1..=3 {
+        store
+            .tick_presentation(tick, false, &world, &content, 0)
+            .unwrap();
+    }
+    let before = store.get(41).unwrap().transform.position[1];
+    store
+        .get_mut(41)
+        .unwrap()
+        .metadata
+        .insert(5, Metadata::Bool(true));
+    store
+        .tick_presentation(4, false, &world, &content, 0)
+        .unwrap();
+    let first = before - store.get(41).unwrap().transform.position[1];
+    store
+        .tick_presentation(5, false, &world, &content, 0)
+        .unwrap();
+    let second = store.get(41).unwrap().previous.position[1]
+        - store.get(41).unwrap().transform.position[1];
+    assert!(first > 0.01, "a no-gravity block still moves on its integrator velocity");
+    // The drag factor is `f64::from(0.98f32)`, so the ratio carries f32 rounding.
+    assert!(
+        (second / first - 0.98).abs() < 1e-6,
+        "no-gravity motion keeps 0.98 air drag: {second} vs {first}"
+    );
 }
 
 #[test]
