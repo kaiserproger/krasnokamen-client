@@ -255,21 +255,11 @@ fn list_entity_value(session: &Session, entity: &Entity) -> Result<Value> {
             "cached_rig_error": rig_error
         }),
     );
-    // The falling-block automation contract (restored from 13f1f28b, which the stage0 merge-drift
-    // repair 54b79f73 dropped): the sand gate reads both poses and the presentation tick to prove
-    // that a frozen block is drawn at its previous predicted pose while the client steps ticks.
     if entity.type_name == "minecraft:falling_block" {
-        value["predicted_position"] = json!(entity.transform.position);
-        value["presented_position"] = json!(
-            entity
-                .presented_transform(session.entities.frame_tick, session.entities.frame_partial)
-                .position
-        );
         value["predicted_velocity"] = json!(entity
             .physical
             .falling_velocity
             .unwrap_or(entity.velocity));
-        value["presentation_tick"] = json!(session.world_tick);
     }
     Ok(value)
 }
