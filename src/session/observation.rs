@@ -57,6 +57,19 @@ impl Session {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let recent_chat_components = self
+            .ui
+            .as_ref()
+            .map(|ui| {
+                let text = ui.text_renderer();
+                ui.chat()
+                    .iter()
+                    .rev()
+                    .take(20)
+                    .map(|line| chat_component_projection(&text.language, &line.component))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         // `in_play` means a visible playable world, not just received bytes:
         // the spawn-neighborhood GPU latch (epoch tuple, bypassed headless/dead)
         // must also hold, else automation acts behind the Loading overlay.
@@ -64,6 +77,7 @@ impl Session {
         let presented = self.spawn_meshes_presented();
         let in_play = self.phase == "play" && world_ready && presented;
         let mut value = json!({"in_play":in_play,"screen":screen,"overlay":{"open":false,"class":"none"},"recent_chat":recent_chat,
+            "recent_chat_components":recent_chat_components,
             "debug_overlay":self.debug_overlay_pending,"state_version":self.state_version,"client_tick":self.client_tick,"origin":"received_state_and_explicit_local_player_prediction"});
         value["loading_readiness"] = json!({
             "phase": self.phase,
@@ -2498,5 +2512,146 @@ fn menu_class(kind: MenuKind) -> &'static str {
         MenuKind::Cartography => "net.minecraft.world.inventory.CartographyTableMenu",
         MenuKind::Stonecutter => "net.minecraft.world.inventory.StonecutterMenu",
         MenuKind::Horse => "net.minecraft.world.inventory.HorseInventoryMenu",
+    }
+}
+
+/// One received chat line's component, projected for automation: the plain text `recent_chat`
+/// already flattens, the first explicit colour, and the hover/click events the component
+/// carries, so a test can read what a player hovering the line would see or clicking it would
+/// run. Pure over the raw [`Value`] the chat packet delivered; no packet or render change.
+fn chat_component_projection(language: &crate::ui::text::Language, component: &Value) -> Value {
+    let runs = match language.runs(component) {
+        Ok(runs) => runs,
+        Err(error) => {
+            return json!({"text": {"error": error}, "style": {"color": Value::Null}, "events": []});
+        }
+    };
+    let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+    let color = runs
+        .iter()
+        .find(|run| run.style.color_override)
+        .map(|run| {
+            let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                channel(run.style.color[0]),
+                channel(run.style.color[1]),
+                channel(run.style.color[2])
+            )
+        });
+    // Component styles inherit, so one hover set on the outer compound repeats on every run;
+    // the projection keeps each distinct event once, in reading order.
+    let mut events: Vec<Value> = Vec::new();
+    for run in &runs {
+        for (kind, event) in [
+            ("hover", run.style.hover.as_deref()),
+            ("click", run.style.click.as_deref()),
+        ] {
+            let Some(event) = event else { continue };
+            let projected = chat_event(language, kind, event);
+            if events.len() < 64 && !events.contains(&projected) {
+                events.push(projected);
+            }
+        }
+    }
+    json!({"text": text, "style": {"color": color}, "events": events})
+}
+
+/// One hover/click event of a chat component: its action and payload rendered to text. A
+/// `show_text` payload goes through the language table; an item or entity is named by id or
+/// name; any other payload keeps its `value`/`contents` string.
+fn chat_event(language: &crate::ui::text::Language, kind: &str, event: &Value) -> Value {
+    let action = event
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let payload = event
+        .get("value")
+        .or_else(|| event.get("contents"))
+        .unwrap_or(event);
+    let value = match action {
+        "show_text" => language
+            .plain(payload)
+            .unwrap_or_else(|_| payload.to_string()),
+        "show_item" => {
+            let id = payload.get("id").and_then(Value::as_str).unwrap_or_default();
+            match payload.get("count").and_then(Value::as_i64) {
+                Some(count) => format!("{id} x{count}"),
+                None => id.to_owned(),
+            }
+        }
+        "show_entity" => payload
+            .get("name")
+            .and_then(|name| language.plain(name).ok())
+            .or_else(|| payload.get("type").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| payload.to_string()),
+        _ => payload
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| event.get("command").and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| event.get("url").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_else(|| payload.to_string()),
+    };
+    json!({"kind": kind, "action": action, "value": value})
+}
+
+#[cfg(test)]
+mod chat_component_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn language() -> crate::ui::text::Language {
+        crate::ui::text::Language {
+            entries: std::collections::BTreeMap::from([
+                ("chat.square_brackets".to_owned(), "[%s]".to_owned()),
+                ("pack.nameAndSource".to_owned(), "%s (%s)".to_owned()),
+                ("pack.source.world".to_owned(), "world".to_owned()),
+            ]),
+        }
+    }
+
+    /// `/datapack list` sends one line per group; its entry is a bracketed coloured link whose
+    /// hover carries the pack title, a newline and the `pack.mcmeta` description
+    /// (`chat_link`), which `recent_chat` alone discards.
+    #[test]
+    fn chat_components_keep_the_datapack_hover_description() {
+        let component = json!({
+            "translate": "chat.square_brackets",
+            "with": [{
+                "translate": "pack.nameAndSource",
+                "with": [{"text": "hoverprobe"}, {"translate": "pack.source.world"}],
+                "color": "gray"
+            }],
+            "color": "green",
+            "insertion": "hoverprobe",
+            "hover_event": {"action": "show_text", "value": {"text": "", "extra": [
+                {"text": "hoverprobe"}, {"text": "\n"}, {"text": "HoverProbeDescription"}
+            ]}}
+        });
+        let projected = chat_component_projection(&language(), &component);
+        assert_eq!(projected["text"], json!("[hoverprobe (world)]"));
+        assert_eq!(projected["style"]["color"], json!("#55ff55"));
+        assert_eq!(
+            projected["events"],
+            json!([{"kind": "hover", "action": "show_text",
+                    "value": "hoverprobe\nHoverProbeDescription"}])
+        );
+    }
+
+    #[test]
+    fn chat_components_keep_click_payloads_and_report_unflattenable_lines() {
+        let click = chat_component_projection(
+            &language(),
+            &json!({"text": "run", "click_event": {"action": "run_command", "command": "/datapack list"}}),
+        );
+        assert_eq!(click["text"], json!("run"));
+        assert_eq!(click["style"]["color"], Value::Null);
+        assert_eq!(
+            click["events"],
+            json!([{"kind": "click", "action": "run_command", "value": "/datapack list"}])
+        );
+        let selector = chat_component_projection(&language(), &json!({"selector": "@s"}));
+        assert!(selector["text"]["error"].is_string());
+        assert_eq!(selector["events"], json!([]));
     }
 }
