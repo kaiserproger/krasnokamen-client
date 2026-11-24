@@ -734,8 +734,6 @@ impl Session {
         self.loader.reset();
         self.screen_relay = Default::default();
         self.screen_audio.clear();
-        // Voice capability, registration and LISTEN belong to one connection.
-        self.reset_voice();
         self.content = None;
         if let Some(audio) = &self.audio {
             audio.stop();
