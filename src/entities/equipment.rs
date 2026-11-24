@@ -1988,7 +1988,7 @@ mod tests {
         store
             .apply(104, &mut Reader::new(&[4, 4, 1, 1, 0, 0]), &content, 2)
             .unwrap();
-        let observed = store.observation(None, 512);
+        let observed = store.observation(None, 512, 2, 0.);
         assert_eq!(observed["entities"][0]["network_id"], 4);
         assert_eq!(observed["entities"][0]["equipment"][4]["count"], 1);
         assert_eq!(observed["entities"][0]["origin"], "server_observed");

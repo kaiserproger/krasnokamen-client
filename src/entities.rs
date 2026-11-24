@@ -832,7 +832,9 @@ impl Store {
             self.spatial.entry(new).or_default().insert(id);
         }
     }
-    pub fn observation(&self, after: Option<i32>, limit: usize) -> Value {
+    /// `tick` and `partial` are the same pair `presented_transform` receives from the frame,
+    /// so `presented_position` is the transform the renderer draws for this observation.
+    pub fn observation(&self, after: Option<i32>, limit: usize, tick: u64, partial: f32) -> Value {
         let limit = limit.min(512);
         let mut rows = Vec::with_capacity(limit);
         let mut bytes_used = 2048usize;
@@ -854,7 +856,8 @@ impl Store {
             }
             let e = &self.slots[slot];
             let mut row = json!({"network_id":id,"generation":e.handle.generation.to_string(),"uuid":e.uuid,"type_id":e.kind,"type":e.type_name,
-                "position":e.position,"velocity":e.velocity,"yaw":e.transform.yaw,"pitch":e.transform.pitch,"head_yaw":e.transform.head_yaw,
+                "position":e.position,"presented_position":e.presented_transform(tick, partial).position,
+                "velocity":e.velocity,"yaw":e.transform.yaw,"pitch":e.transform.pitch,"head_yaw":e.transform.head_yaw,
                 "on_ground":e.on_ground,"observed_tick":e.observed_tick.to_string(),"revision":e.revision.to_string(),"metadata":e.metadata,
                 "equipment":e.equipment,"effects":e.effects,"passengers":e.passengers,"vehicle":e.vehicle,"leash":e.leash,
                 "damage_tick":e.damage_tick.map(|v|v.to_string()),"death_tick":e.death_tick.map(|v|v.to_string()),
