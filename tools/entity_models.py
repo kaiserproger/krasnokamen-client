@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""Author-side tooling for Krasnokamen entity models (assets/krasnokamen/models/entity/*.json).
+"""Author-side tooling for Solaris entity models (assets/solaris/models/entity/*.json).
 
   entity_models.py fmt     [model.json ...]   canonical compact formatting (run after every edit)
   entity_models.py check   [model.json ...]   schema/UV/texture validation (all models if none given)
   entity_models.py preview  model.json [-o out.png] [--texture path/below/textures.png]
-  entity_models.py selection-report raw-coverage.json [-o report.json]
 
 `preview` renders front / 3-4 / side / back views with the real vanilla texture plus a UV
 map panel: each cube face rectangle is outlined, opaque texels no cube samples are tinted red.
 Use it to confirm every textured region of the vanilla layout is used and lands where it should.
 
-Vanilla textures: $KRASNOKAMEN_TEXTURES, default dist/resources/assets/minecraft/textures.
-Format reference: src/entities/krasnokamen_models.rs (module docs).
+Vanilla textures: $SOLARIS_TEXTURES, default dist/resources/assets/minecraft/textures.
+Format reference: src/entities/solaris_models.rs (module docs).
 """
 import glob, json, math, os, sys
 import numpy as np
 from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODELS = os.path.join(ROOT, "assets/krasnokamen/models/entity")
-TEXTURES = os.environ.get("KRASNOKAMEN_TEXTURES") or os.path.join(ROOT, "dist/resources/assets/minecraft/textures")
+MODELS = os.path.join(ROOT, "assets/solaris/models/entity")
+TEXTURES = os.environ.get("SOLARIS_TEXTURES") or os.path.join(ROOT, "dist/resources/assets/minecraft/textures")
 FACES = ["up", "down", "right", "front", "left", "back"]
 
 
@@ -39,7 +38,7 @@ def face_rects(c):
 
 
 def cube_quads(c, tw, th):
-    """Mirror of cube_quads() in krasnokamen_models.rs. Returns [(corners[4][5], normal)] in pixels/uv-px."""
+    """Mirror of cube_quads() in solaris_models.rs. Returns [(corners[4][5], normal)] in pixels/uv-px."""
     ox, oy, oz = c["origin"]
     w, h, d = c["size"]
     i = c.get("inflate", 0.0)
@@ -193,13 +192,9 @@ def _world_boxes(model):
 
 
 def symmetry_errors(model):
-    """Mirror paired parts about the shared model root, not necessarily world x=0."""
+    """left_*/right_* pairs must mirror about x=0 (catches mirrored cubes left at the right limb's origin)."""
     errs = []
     boxes = _world_boxes(model)
-    roots = model["bones"]
-    centre = roots[0].get("pivot", [0, 0, 0])[0] if (
-        len(roots) == 1 and roots[0].get("bones") and not roots[0].get("cubes")
-    ) else 0
     for name, bx in boxes.items():
         if not name.startswith("left_"):
             continue
@@ -207,8 +202,8 @@ def symmetry_errors(model):
         if not other:
             continue
         cl, cr = (bx[0] + bx[1]) / 2, (other[0] + other[1]) / 2
-        if abs(cl + cr - 2 * centre) > 0.6:
-            errs.append(f"{name}/right_{name[5:]} not mirror-symmetric about x={centre:g} (centres {cl:g} vs {cr:g}) - mirror flips texture only, move the origin")
+        if abs(cl + cr) > 0.6:
+            errs.append(f"{name}/right_{name[5:]} not mirror-symmetric about x=0 (centres {cl:g} vs {cr:g}) - mirror flips texture only, move the origin")
     return errs
 
 
@@ -414,39 +409,7 @@ def fmt(path):
         f.write("\n".join(out) + "\n")
 
 
-def selection_report(report):
-    """Summarize the Rust selector/catalog receipt; never reimplement rig resolution here."""
-    if report.get("schema") != 1 or report.get("game_version") != "26.3":
-        raise ValueError("expected a 26.3 schema-1 Rust selection coverage receipt")
-    rows = report["rows"]
-    if not rows or len({row["id"] for row in rows}) != len(rows):
-        raise ValueError("selection coverage rows must be nonempty and uniquely identified")
-    summary = {"rows": len(rows), "classes": {}, "classifications": {},
-               "catalog_failures": [], "selection_failures": [], "unaccepted": 0}
-    for row in rows:
-        for field, group in [("class", "classes"), ("classification", "classifications")]:
-            value = row[field]
-            summary[group][value] = summary[group].get(value, 0) + 1
-        if row["classification"] in ("missing", "rejected"):
-            summary["catalog_failures"].append(row["id"])
-        if row["class"] == "selection" and not row["coverage_pass"]:
-            summary["selection_failures"].append(row["id"])
-        if not row["accepted"]:
-            summary["unaccepted"] += 1
-    return {**report, "summary": summary}
-
-
 def main(argv):
-    if argv and argv[0] == "selection-report":
-        report = selection_report(load(argv[1]))
-        if "-o" in argv:
-            with open(argv[argv.index("-o") + 1], "w") as output:
-                json.dump(report, output, indent=2)
-                output.write("\n")
-        print(json.dumps(report["summary"], indent=2))
-        return int(bool(report["summary"]["catalog_failures"]
-                        or report["summary"]["selection_failures"]
-                        or report["summary"]["classifications"].get("non-rig-unverified")))
     if argv and argv[0] == "sheet":
         out = argv[argv.index("-o") + 1]
         files = [a for a in argv[1:] if a.endswith(".json")]
