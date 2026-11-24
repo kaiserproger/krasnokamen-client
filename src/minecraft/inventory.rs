@@ -281,7 +281,10 @@ pub(super) fn start(
             // painted chat link, which only the open chat screen renders interactively.
             require_play(session)?;
             session.execute_ui(UiIntent::OpenChat {
-                command: args.get("command").and_then(Value::as_bool).unwrap_or(false),
+                command: args
+                    .get("command")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             })?;
             return Ok(Some(Outcome::Complete(json!({"status":"ok"}))));
         }
