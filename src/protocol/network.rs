@@ -331,37 +331,17 @@ fn handshake(endpoint: &str, port: u16, next: i32) -> Vec<u8> {
 }
 /// Write every queued session packet. The I/O owner calls this between reads
 /// and between delivered events so inbound floods cannot starve outbound.
-///
-/// A transport write failure is *latched*, never returned at once: the server
-/// may already have sent a Play Disconnect into the receive buffer, and that
-/// reason is what the player must see (NATIVE-KICK-REASON-BROKEN-PIPE). The
-/// queue is still drained so backpressure and cancellation keep working.
 fn flush_outbound(
     socket: &mut TcpStream,
     commands: &Receiver<(i32, Vec<u8>)>,
     state: &ConnectionState,
     threshold: Option<usize>,
-    failure: &mut Option<String>,
-) {
+) -> Result<()> {
     while let Ok((id, body)) = commands.try_recv() {
         state.outbound_backlog.fetch_sub(1, Ordering::AcqRel);
-        send(socket, failure, id, &body, threshold);
+        write(socket, id, &body, threshold)?;
     }
-}
-/// One outbound write that cannot end the session by itself: its error is
-/// remembered and the I/O owner keeps reading inbound packets.
-fn send(
-    socket: &mut TcpStream,
-    failure: &mut Option<String>,
-    id: i32,
-    body: &[u8],
-    threshold: Option<usize>,
-) {
-    if failure.is_none()
-        && let Err(error) = write(socket, id, body, threshold)
-    {
-        *failure = Some(error);
-    }
+    Ok(())
 }
 fn write(socket: &mut TcpStream, id: i32, body: &[u8], threshold: Option<usize>) -> Result<()> {
     socket
@@ -547,17 +527,8 @@ fn run(
     let mut advertised_settings = None;
     #[cfg(windows)]
     let reader = BlockingReader::start(&socket, thread::current()).map_err(|e| e.to_string())?;
-    // A transport write failure never ends the session by itself: the reason
-    // the server sent is processed first (`send`/`flush_outbound` latch it).
-    let mut write_failure: Option<String> = None;
     while !state.cancelled.load(Ordering::Acquire) {
-        flush_outbound(
-            &mut socket,
-            commands,
-            state,
-            compression,
-            &mut write_failure,
-        );
+        flush_outbound(&mut socket, commands, state, compression)?;
         let settings = state.client_settings();
         if phase != Phase::Login && advertised_settings.as_ref() != Some(&settings) {
             let id = if phase == Phase::Configuration {
@@ -565,13 +536,7 @@ fn run(
             } else {
                 play::serverbound::CLIENT_INFORMATION
             };
-            send(
-                &mut socket,
-                &mut write_failure,
-                id,
-                &client_information(&settings),
-                compression,
-            );
+            write(&mut socket, id, &client_information(&settings), compression)?;
             advertised_settings = Some(settings);
         }
         // Tap every decoded incoming packet once before the Login/Configuration
@@ -580,13 +545,7 @@ fn run(
         while let Some((id, body)) = super::extract_observed(&mut buffer, compression, |bytes| {
             recorder.map_or(Ok(()), |recorder| recorder.packet(bytes))
         })? {
-            flush_outbound(
-                &mut socket,
-                commands,
-                state,
-                compression,
-                &mut write_failure,
-            );
+            flush_outbound(&mut socket, commands, state, compression)?;
             let original = phase;
             let settings = state.client_settings();
             if phase == Phase::Login {
@@ -599,9 +558,9 @@ fn run(
                         compression = Some(threshold);
                     }
                     login::clientbound::LOGIN_FINISHED => {
-                        send(&mut socket, &mut write_failure, login::serverbound::LOGIN_ACKNOWLEDGED, &[], compression);
+                        write(&mut socket, login::serverbound::LOGIN_ACKNOWLEDGED, &[], compression)?;
                         phase = Phase::Configuration;
-                        send(&mut socket, &mut write_failure, configuration::serverbound::CLIENT_INFORMATION, &client_information(&settings), compression);
+                        write(&mut socket, configuration::serverbound::CLIENT_INFORMATION, &client_information(&settings), compression)?;
                         advertised_settings = Some(settings.clone());
                     }
                     login::clientbound::CUSTOM_QUERY => {
@@ -611,7 +570,7 @@ fn run(
                         let mut w = Writer::default();
                         w.var(query);
                         w.byte(0);
-                        send(&mut socket, &mut write_failure, login::serverbound::CUSTOM_QUERY_ANSWER, &w.0, compression);
+                        write(&mut socket, login::serverbound::CUSTOM_QUERY_ANSWER, &w.0, compression)?;
                     }
                     login::clientbound::COOKIE_REQUEST => {
                         let mut r = Reader::new(&body);
@@ -619,7 +578,7 @@ fn run(
                         let mut w = Writer::default();
                         w.string(&key);
                         w.byte(0);
-                        send(&mut socket, &mut write_failure, login::serverbound::COOKIE_RESPONSE, &w.0, compression);
+                        write(&mut socket, login::serverbound::COOKIE_RESPONSE, &w.0, compression)?;
                     }
                     login::clientbound::LOGIN_DISCONNECT => {}
                     _ => return Err(format!("unknown mandatory Login packet {id}")),
@@ -628,49 +587,44 @@ fn run(
             if original == Phase::Configuration {
                 match id {
                     configuration::clientbound::FINISH_CONFIGURATION => {
-                        send(
+                        write(
                             &mut socket,
-                            &mut write_failure,
                             configuration::serverbound::FINISH_CONFIGURATION,
                             &[],
                             compression,
-                        );
+                        )?;
                         phase = Phase::Play
                     }
-                    configuration::clientbound::KEEP_ALIVE => send(
+                    configuration::clientbound::KEEP_ALIVE => write(
                         &mut socket,
-                        &mut write_failure,
                         configuration::serverbound::KEEP_ALIVE,
                         &body,
                         compression,
-                    ),
-                    configuration::clientbound::PING => send(
+                    )?,
+                    configuration::clientbound::PING => write(
                         &mut socket,
-                        &mut write_failure,
                         configuration::serverbound::PONG,
                         &body,
                         compression,
-                    ),
-                    configuration::clientbound::SELECT_KNOWN_PACKS => send(
+                    )?,
+                    configuration::clientbound::SELECT_KNOWN_PACKS => write(
                         &mut socket,
-                        &mut write_failure,
                         configuration::serverbound::SELECT_KNOWN_PACKS,
                         &[0],
                         compression,
-                    ),
+                    )?,
                     // A Loader probe is answered here, in packet order, so the hello
                     // is written before the KnownPacks reply the server waits behind.
                     configuration::clientbound::CUSTOM_PAYLOAD if matches!(Reader::new(&body).string(32767), Ok(ref channel) if channel == "krasnokamen:loader/probe") =>
                     {
                         let mut w = Writer::default();
                         w.string("krasnokamen:loader/hello");
-                        send(
+                        write(
                             &mut socket,
-                            &mut write_failure,
                             configuration::serverbound::CUSTOM_PAYLOAD,
                             &w.0,
                             compression,
-                        )
+                        )?
                     }
                     configuration::clientbound::COOKIE_REQUEST => {
                         let mut r = Reader::new(&body);
@@ -678,49 +632,41 @@ fn run(
                         let mut w = Writer::default();
                         w.string(&key);
                         w.byte(0);
-                        send(
+                        write(
                             &mut socket,
-                            &mut write_failure,
                             configuration::serverbound::COOKIE_RESPONSE,
                             &w.0,
                             compression,
-                        )
+                        )?
                     }
                     _ => {}
                 }
             }
             if original == Phase::Play {
                 match id {
-                    play::clientbound::KEEP_ALIVE => send(
+                    play::clientbound::KEEP_ALIVE => write(
                         &mut socket,
-                        &mut write_failure,
                         play::serverbound::KEEP_ALIVE,
                         &body,
                         compression,
-                    ),
-                    play::clientbound::PING => send(
-                        &mut socket,
-                        &mut write_failure,
-                        play::serverbound::PONG,
-                        &body,
-                        compression,
-                    ),
+                    )?,
+                    play::clientbound::PING => {
+                        write(&mut socket, play::serverbound::PONG, &body, compression)?
+                    }
                     play::clientbound::START_CONFIGURATION => {
-                        send(
+                        write(
                             &mut socket,
-                            &mut write_failure,
                             play::serverbound::CONFIGURATION_ACKNOWLEDGED,
                             &[],
                             compression,
-                        );
+                        )?;
                         phase = Phase::Configuration;
-                        send(
+                        write(
                             &mut socket,
-                            &mut write_failure,
                             configuration::serverbound::CLIENT_INFORMATION,
                             &client_information(&settings),
                             compression,
-                        );
+                        )?;
                         advertised_settings = Some(settings.clone());
                     }
                     _ => {}
@@ -756,21 +702,12 @@ fn run(
             if state.cancelled.load(Ordering::Acquire) {
                 break;
             }
-            if let Err(error) = reader.try_read(&mut buffer) {
-                return Err(write_failure.take().unwrap_or(error));
-            }
+            reader.try_read(&mut buffer)?;
         }
         #[cfg(not(windows))]
         match socket.read(&mut tmp) {
             Ok(0) if state.cancelled.load(Ordering::Acquire) => break,
-            // A clean close after a failed write keeps the write's message; a
-            // transport reset is reported as what it is, not as a local write
-            // failure that happened to come first.
-            Ok(0) => {
-                return Err(write_failure
-                    .take()
-                    .unwrap_or_else(|| "server closed connection".into()));
-            }
+            Ok(0) => return Err("server closed connection".into()),
             Ok(n) => {
                 if buffer.len() + n > MAX_FRAME + 5 {
                     return Err("network buffer bound".into());
