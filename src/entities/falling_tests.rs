@@ -162,9 +162,12 @@ fn falling_block_no_gravity_keeps_air_drag_without_gravity() {
     store
         .tick_presentation(5, false, &world, &content, 0)
         .unwrap();
-    let second = store.get(41).unwrap().previous.position[1]
-        - store.get(41).unwrap().transform.position[1];
-    assert!(first > 0.01, "a no-gravity block still moves on its integrator velocity");
+    let second =
+        store.get(41).unwrap().previous.position[1] - store.get(41).unwrap().transform.position[1];
+    assert!(
+        first > 0.01,
+        "a no-gravity block still moves on its integrator velocity"
+    );
     // The drag factor is `f64::from(0.98f32)`, so the ratio carries f32 rounding.
     assert!(
         (second / first - 0.98).abs() < 1e-6,

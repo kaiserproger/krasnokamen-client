@@ -6,8 +6,6 @@ mod animation;
 mod animation_tests;
 #[cfg(test)]
 mod asset_model_regression_tests;
-#[cfg(test)]
-mod falling_tests;
 mod block_components;
 mod blocks;
 pub(crate) mod clip_pose;
@@ -18,6 +16,8 @@ mod display;
 mod dragon;
 mod drowned_outer;
 mod equipment;
+#[cfg(test)]
+mod falling_tests;
 pub(crate) mod frame_entities;
 mod krasnokamen_models;
 mod local;
