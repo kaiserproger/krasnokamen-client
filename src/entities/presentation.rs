@@ -2280,15 +2280,6 @@ pub(super) fn role_pose(
         {
             map.offset.x -= (a * std::f32::consts::PI).sin() * 1.2;
         }
-        if zombie_arms && blocking_arm != Some(arm) {
-            let side = if arm == 0 { 1. } else { -1. };
-            map = AxisMap::set(zombie_arm_rotation(
-                side,
-                (zombie_arms_raised, aggressive),
-                age,
-                attack,
-            ));
-        }
         if trident && (arm == 1) == left_main {
             map.scale.x *= 0.5;
             map.offset.x = map.offset.x * 0.5 - std::f32::consts::PI;
