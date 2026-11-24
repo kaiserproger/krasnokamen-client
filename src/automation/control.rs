@@ -184,16 +184,10 @@ impl Core {
     }
     pub fn controller(&self) -> Value {
         let c = self.control.lock();
-        let now = Instant::now();
         match &c.lease {
-            Some(l) if l.active_actions != 0 || l.expires > now => {
-                let remaining = if l.active_actions != 0 {
-                    WRITER_IDLE_TTL
-                } else {
-                    l.expires.saturating_duration_since(now)
-                };
+            Some(l) if l.expires > Instant::now() => {
                 json!({"active":true,"controller":l.controller,
-                "remaining_ms":remaining.as_millis(),
+                "remaining_ms":l.expires.saturating_duration_since(Instant::now()).as_millis(),
                 "scopes":["observe","control","capture"]})
             }
             _ => json!({"active":false,"last_release_reason":c.last_release}),
@@ -325,14 +319,14 @@ impl Core {
             lease.observe_respawn(connection, dimension);
         }
         match &c.lease {
-            Some(l) if l.active_actions == 0 && l.expires <= Instant::now() => {
+            Some(l) if l.expires <= Instant::now() => {
                 (Some(("lease_expired", l.live.clone())), None)
             }
             Some(l) if l.connection != connection || l.dimension != dimension => {
                 (Some(("context_changed", l.live.clone())), None)
             }
-            Some(l) if l.active_actions == 0 => (None, Some(l.expires)),
-            Some(_) | None => (None, None),
+            Some(l) => (None, Some(l.expires)),
+            None => (None, None),
         }
     }
 }
