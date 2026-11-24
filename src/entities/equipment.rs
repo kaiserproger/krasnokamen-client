@@ -102,87 +102,11 @@ impl Cache {
 
     pub(super) fn append_player_back(
         &mut self,
-        e: &Entity,
-        profile: Option<super::profiles::ProfileTextures>,
-        frame: Frame<'_>,
-        out: &mut DynamicGeometry,
+        _e: &Entity,
+        _profile: Option<super::profiles::ProfileTextures>,
+        _frame: Frame<'_>,
+        _out: &mut DynamicGeometry,
     ) -> Result<()> {
-        let Frame {
-            models,
-            content,
-            root,
-            tick,
-            partial,
-            light,
-        } = frame;
-        let wings = match e.equipment_value(4) {
-            Some(stack) => self.wings_asset(stack, content)?,
-            None => None,
-        };
-        let (key, cape) = if wings.is_some() {
-            ("minecraft:elytra#main", None)
-        } else if let Some(cape) = profile.and_then(|p| p.cape) {
-            ("minecraft:cape#main", Some(cape))
-        } else {
-            return Ok(());
-        };
-        if !models.has_authored_rig(key) {
-            return Err(format!("player back rig not activated: {key}"));
-        }
-        let rig = models.rig(key);
-        p::evaluate_rig(
-            rig,
-            e,
-            models,
-            content,
-            tick,
-            partial,
-            root,
-            &mut self.transforms,
-        );
-        let gliding = p::number(models, e, "DATA_SHARED_FLAGS_ID").unwrap_or(0) & 128 != 0;
-        let living = e.source.as_ref().and_then(|s| s.living.as_ref());
-        let sway = living.map_or(0., |s| {
-            (s.walk.position(partial) * 0.7).sin() * s.walk.speed(partial).clamp(0., 1.) * 0.12
-        });
-        // Independently chosen visual motion, not vanilla animation constants.
-        for (index, bone) in rig.bones.iter().enumerate() {
-            let mut rotation = bone.rotation;
-            match bone.name.as_str() {
-                "wing_right" => rotation.z += if gliding { 0.95 } else { 0.12 },
-                "wing_left" => rotation.z -= if gliding { 0.95 } else { 0.12 },
-                "cape" => rotation.x += 0.12 + sway.abs(),
-                _ => continue,
-            }
-            let parent = bone.parent.map_or(root, |i| self.transforms[i]);
-            self.transforms[index] =
-                parent * super::resources::transform(bone.pivot, rotation, bone.scale);
-        }
-        let style = |tex| p::RigStyle {
-            tex,
-            color: [1.; 3],
-            layer: EntityMaterial::ArmorCutoutNoCull,
-            alpha: 1.,
-            light,
-        };
-        if let Some(asset) = wings {
-            let layers = self.assets[asset]["wings"]
-                .as_ref()
-                .map_err(Clone::clone)?
-                .as_ref()
-                .ok_or("wings layer disappeared")?;
-            let player_texture = profile.and_then(|p| p.elytra.or(p.cape));
-            for layer in layers {
-                let texture = if layer.use_player_texture {
-                    player_texture.unwrap_or(layer.texture)
-                } else {
-                    layer.texture
-                };
-                p::emit_rig(rig, &self.transforms, style(texture), out)?;
-            }
-        } else if let Some(cape) = cape {
-            p::emit_rig(rig, &self.transforms, style(cape), out)?;
-        }
         Ok(())
     }
 
@@ -198,13 +122,6 @@ impl Cache {
         let Some(asset) = armor_asset(stack, slot) else {
             return Ok(Worn::NotWorn);
         };
-        // Player back layers have their own profile-aware draw hook.
-        if e.type_name == "minecraft:player"
-            && slot == 4
-            && self.wings_asset(stack, content)?.is_some()
-        {
-            return Ok(Worn::Omitted);
-        }
         let stand = e.type_name == "minecraft:armor_stand";
         let baby = !stand && p::boolean(models, e, "DATA_BABY_ID");
         let overlay = animal_overlay(&e.type_name, slot);
