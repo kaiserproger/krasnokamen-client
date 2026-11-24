@@ -515,7 +515,7 @@ impl Player {
                             arm_right,
                             shoulder,
                             light,
-                            &mut scene.first_person,
+                            &mut scene.dynamic,
                         )?;
                     }
                 } else {
@@ -528,7 +528,7 @@ impl Player {
                         right,
                         shoulder,
                         light,
-                        &mut scene.first_person,
+                        &mut scene.dynamic,
                     )?;
                 }
                 ui.append_held_map(
@@ -536,7 +536,7 @@ impl Player {
                     content,
                     map_surface_transform(sway * pose.map),
                     light,
-                    &mut scene.first_person,
+                    &mut scene.dynamic,
                 )?;
                 continue;
             }
@@ -582,7 +582,7 @@ impl Player {
                     right,
                     shoulder,
                     light,
-                    &mut scene.first_person,
+                    &mut scene.dynamic,
                 )?;
                 match failure {
                     Some(reason) => return Err(reason),
@@ -603,7 +603,7 @@ impl Player {
                     crate::protocol::models::TintKind::Constant(color) => color,
                     _ => [1.; 3],
                 };
-                let first = scene.first_person.vertices.len();
+                let first = scene.dynamic.vertices.len();
                 crate::entities::presentation_emit(
                     quad.positions
                         .map(|p| matrix.transform_point3(Vec3::from_array(p)).to_array()),
@@ -619,7 +619,7 @@ impl Player {
                     ),
                     quad.alpha,
                     light,
-                    &mut scene.first_person,
+                    &mut scene.dynamic,
                 )?;
                 if let Some(texture) = foil
                     && (quad.entity_material.is_none()
@@ -628,7 +628,7 @@ impl Player {
                             Some(EntityMaterial::ItemCutout | EntityMaterial::ItemTranslucent)
                         ))
                 {
-                    crate::ui::items::mark_foil(&mut scene.first_person.vertices[first..], texture);
+                    crate::ui::items::mark_foil(&mut scene.dynamic.vertices[first..], texture);
                 }
             }
         }
