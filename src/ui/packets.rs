@@ -929,13 +929,14 @@ impl MapState {
                     f32::from(decoration.rotation) * std::f32::consts::TAU / 16.,
                 )
                 * Mat4::from_scale(Vec3::new(4., 4., 3.))
-                * Mat4::from_translation(Vec3::new(-0.125, 0.125, -0.001 * index as f32))
-                * Mat4::from_scale(Vec3::new(1., -1., 1.));
+                * Mat4::from_translation(Vec3::new(-0.125, 0.125, -0.001 * index as f32));
             painter.set_transform(icon);
+            // Flip the sampled image rather than the geometry: the latter reverses
+            // the world-text quad's winding and back-face culling hides the marker.
             painter.image(
                 &decoration.sprite,
                 [-1., -1., 2., 2.],
-                [0., 0., 1., 1.],
+                [0., 1., 1., 0.],
                 [1.; 3],
                 1.,
             )?;
