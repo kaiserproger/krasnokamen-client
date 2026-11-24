@@ -73,6 +73,17 @@ pub(crate) fn gpu_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Test seam: the vertex/index validation `sync_scene` runs on a presentation stream before
+/// upload, so a geometry producer can be proved against it without a GPU frame.
+#[cfg(test)]
+pub(crate) fn validate_dynamic_stream(
+    vertices: &[crate::api::Vertex],
+    indices: &[&[u32]],
+    layers: u32,
+) -> Result<(), String> {
+    mesh::validate(vertices, indices, layers)
+}
+
 // Pinned Minecraft RGBA8 textures/targets multiply and blend display-encoded RGB.
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;

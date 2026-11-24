@@ -357,7 +357,10 @@ fn cube(
             face.map(|v| root.transform_point3(Vec3::from_array(v)).to_array()),
             [[0.; 2]; 4],
             color,
-            u32::MAX,
+            // Untextured box: the atlas layer is never sampled, but the mesh
+            // validator rejects a layer outside the atlas array, so it carries
+            // a real layer like the block outline.
+            0,
             layer,
             alpha,
             [-1.; 2],
@@ -408,7 +411,10 @@ fn wire(
                         uv: [2.5, 0.],
                         overlay_uv: [side, 0.],
                         overlay_tint: [1.; 3],
-                        texture_layer: u32::MAX,
+                        // The Lines shader expands the segment and never samples the atlas;
+                        // a `u32::MAX` marker here failed the stream validator and killed the
+                        // client on the first operator-overlay frame.
+                        texture_layer: 0,
                         light: [-1.; 2],
                         normal,
                     });
