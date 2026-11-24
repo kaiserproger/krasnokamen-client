@@ -1422,6 +1422,27 @@
   }
  },
  {
+  "name": "minecraft_open_chat",
+  "description": "Open the vanilla chat screen (the ordinary T binding path), so a client pointer can hover a painted chat link.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "command": {
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": true
+  }
+ },
+ {
   "name": "minecraft_respawn",
   "description": "Send the vanilla respawn action, wait for confirmed active player state, and optionally apply immediate vanilla inputs.",
   "inputSchema": {
