@@ -1504,12 +1504,8 @@ impl Session {
         self.animate_ui();
         if self.presentation && self.phase == "play" && self.player.pose_known {
             self.local_partial = partial.clamp(0., 1.);
-            // Vanilla LevelExtractor passes `!TickRateManager.isEntityFrozen(entity)`
-            // to DeltaTracker.getGameTimeDeltaPartialTick, which is 1.0 while the
-            // world is frozen: a frozen entity is drawn at its current tick, not
-            // the previous one (a tp or a stepped falling block must not lag).
             self.presentation_partial = if self.server_frozen {
-                1.
+                0.
             } else {
                 self.local_partial
             };
