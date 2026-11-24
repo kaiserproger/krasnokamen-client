@@ -1403,8 +1403,8 @@ impl Renderer {
             }
             return Ok(());
         }
-        self.stats = FrameStats::default();
         self.stats.collect_ms = collect_ms;
+        self.stats = FrameStats::default();
         let acquisition = Instant::now();
         let frame = match self
             .surface

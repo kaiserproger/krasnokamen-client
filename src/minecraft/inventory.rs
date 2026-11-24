@@ -276,6 +276,15 @@ pub(super) fn start(
             session.execute_ui(UiIntent::OpenInventory)?;
             return Ok(Some(Outcome::Complete(json!({"status":"ok"}))));
         }
+        "minecraft_open_chat" => {
+            // The ordinary T binding path (lib.rs maps KeyT to this intent): needed to hover a
+            // painted chat link, which only the open chat screen renders interactively.
+            require_play(session)?;
+            session.execute_ui(UiIntent::OpenChat {
+                command: args.get("command").and_then(Value::as_bool).unwrap_or(false),
+            })?;
+            return Ok(Some(Outcome::Complete(json!({"status":"ok"}))));
+        }
         "minecraft_open_pause_menu" => {
             // Ordinary Game -> Pause path (same transition the physical
             // Escape key drives via UiState::key). Fail-closed unless the

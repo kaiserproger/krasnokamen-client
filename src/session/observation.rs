@@ -57,6 +57,19 @@ impl Session {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+        let recent_chat_components = self
+            .ui
+            .as_ref()
+            .map(|ui| {
+                let text = ui.text_renderer();
+                ui.chat()
+                    .iter()
+                    .rev()
+                    .take(20)
+                    .map(|line| chat_component_projection(&text.language, &line.component))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         // `in_play` means a visible playable world, not just received bytes:
         // the spawn-neighborhood GPU latch (epoch tuple, bypassed headless/dead)
         // must also hold, else automation acts behind the Loading overlay.
@@ -64,6 +77,7 @@ impl Session {
         let presented = self.spawn_meshes_presented();
         let in_play = self.phase == "play" && world_ready && presented;
         let mut value = json!({"in_play":in_play,"screen":screen,"overlay":{"open":false,"class":"none"},"recent_chat":recent_chat,
+            "recent_chat_components":recent_chat_components,
             "debug_overlay":self.debug_overlay_pending,"state_version":self.state_version,"client_tick":self.client_tick,"origin":"received_state_and_explicit_local_player_prediction"});
         value["loading_readiness"] = json!({
             "phase": self.phase,
@@ -2498,5 +2512,259 @@ fn menu_class(kind: MenuKind) -> &'static str {
         MenuKind::Cartography => "net.minecraft.world.inventory.CartographyTableMenu",
         MenuKind::Stonecutter => "net.minecraft.world.inventory.StonecutterMenu",
         MenuKind::Horse => "net.minecraft.world.inventory.HorseInventoryMenu",
+    }
+}
+
+/// Caps for one projected line. `recent_chat_components` projects at most 20 lines, so these
+/// bound the whole observation at 20 x (512 text chars + 4096 event chars) however large the
+/// received components are.
+const PROJECTED_TEXT_CHARS: usize = 512;
+const PROJECTED_EVENTS: usize = 64;
+const PROJECTED_EVENT_CHARS: usize = 256;
+const PROJECTED_EVENT_TOTAL_CHARS: usize = 4096;
+
+/// `text` cut at `cap` characters (never inside one), and whether anything was dropped.
+fn bounded_chars(text: &str, cap: usize) -> (String, bool) {
+    match text.char_indices().nth(cap) {
+        Some((end, _)) => (text[..end].to_owned(), true),
+        None => (text.to_owned(), false),
+    }
+}
+
+/// One received chat line's component, projected for automation: the plain text `recent_chat`
+/// already flattens, the first explicit colour, and the hover/click events the component
+/// carries, so a test can read what a player hovering the line would see or clicking it would
+/// run. Pure over the raw [`Value`] the chat packet delivered; no packet or render change.
+/// Every cap that bit sets `truncated`, so a reader never mistakes a cut line for a complete one.
+fn chat_component_projection(language: &crate::ui::text::Language, component: &Value) -> Value {
+    let runs = match language.runs(component) {
+        Ok(runs) => runs,
+        Err(error) => {
+            return json!({"text": {"error": error}, "style": {"color": Value::Null},
+                          "events": [], "truncated": false});
+        }
+    };
+    let flat: String = runs.iter().map(|run| run.text.as_str()).collect();
+    let (text, text_cut) = bounded_chars(&flat, PROJECTED_TEXT_CHARS);
+    let color = runs
+        .iter()
+        .find(|run| run.style.color_override)
+        .map(|run| {
+            let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+            format!(
+                "#{:02x}{:02x}{:02x}",
+                channel(run.style.color[0]),
+                channel(run.style.color[1]),
+                channel(run.style.color[2])
+            )
+        });
+    // Component styles inherit, so one hover set on the outer compound repeats on every run.
+    // Compare the shared `Arc` before formatting: an inherited event is converted once, and the
+    // caps count distinct events only.
+    let mut events: Vec<Value> = Vec::new();
+    let mut seen: Vec<(&str, Arc<Value>)> = Vec::new();
+    let mut event_chars = PROJECTED_EVENT_TOTAL_CHARS;
+    let mut truncated = text_cut;
+    'events: for run in &runs {
+        for (kind, event) in [
+            ("hover", run.style.hover.as_ref()),
+            ("click", run.style.click.as_ref()),
+        ] {
+            let Some(event) = event else { continue };
+            if seen
+                .iter()
+                .any(|(seen_kind, seen)| *seen_kind == kind && Arc::ptr_eq(seen, event))
+            {
+                continue;
+            }
+            seen.push((kind, event.clone()));
+            if events.len() == PROJECTED_EVENTS || event_chars == 0 {
+                truncated = true;
+                break 'events;
+            }
+            events.push(chat_event(language, kind, event, &mut event_chars, &mut truncated));
+        }
+    }
+    json!({"text": text, "style": {"color": color}, "events": events, "truncated": truncated})
+}
+
+/// One hover/click event of a chat component: its action and payload rendered to text. Only the
+/// payload shapes the client can name are converted (a `show_text` component through the language
+/// table, an item by id/count, an entity by name or type); anything else is `"unreadable": true`
+/// with no serialised JSON, so an arbitrary payload is neither rendered into nor able to inflate
+/// the observation.
+fn chat_event(
+    language: &crate::ui::text::Language,
+    kind: &str,
+    event: &Value,
+    chars: &mut usize,
+    truncated: &mut bool,
+) -> Value {
+    let action = event
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let payload = event
+        .get("value")
+        .or_else(|| event.get("contents"))
+        .unwrap_or(event);
+    let named = match action {
+        "show_text" => language.plain(payload).ok(),
+        "show_item" => payload.get("id").and_then(Value::as_str).map(|id| {
+            match payload.get("count").and_then(Value::as_i64) {
+                Some(count) => format!("{id} x{count}"),
+                None => id.to_owned(),
+            }
+        }),
+        "show_entity" => payload
+            .get("name")
+            .and_then(|name| language.plain(name).ok())
+            .or_else(|| payload.get("type").and_then(Value::as_str).map(str::to_owned)),
+        _ => payload
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| event.get("command").and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| event.get("url").and_then(Value::as_str).map(str::to_owned)),
+    };
+    let Some(named) = named else {
+        *truncated = true;
+        return json!({"kind": kind, "action": action, "value": Value::Null, "unreadable": true});
+    };
+    let (value, cut) = bounded_chars(&named, PROJECTED_EVENT_CHARS.min(*chars));
+    *chars -= value.chars().count();
+    *truncated |= cut;
+    json!({"kind": kind, "action": action, "value": value})
+}
+
+#[cfg(test)]
+mod chat_component_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn language() -> crate::ui::text::Language {
+        crate::ui::text::Language {
+            entries: std::collections::BTreeMap::from([
+                ("chat.square_brackets".to_owned(), "[%s]".to_owned()),
+                ("pack.nameAndSource".to_owned(), "%s (%s)".to_owned()),
+                ("pack.source.world".to_owned(), "world".to_owned()),
+            ]),
+        }
+    }
+
+    /// `/datapack list` sends one line per group; its entry is a bracketed coloured link whose
+    /// hover carries the pack title, a newline and the `pack.mcmeta` description
+    /// (`chat_link`), which `recent_chat` alone discards.
+    #[test]
+    fn chat_components_keep_the_datapack_hover_description() {
+        let component = json!({
+            "translate": "chat.square_brackets",
+            "with": [{
+                "translate": "pack.nameAndSource",
+                "with": [{"text": "hoverprobe"}, {"translate": "pack.source.world"}],
+                "color": "gray"
+            }],
+            "color": "green",
+            "insertion": "hoverprobe",
+            "hover_event": {"action": "show_text", "value": {"text": "", "extra": [
+                {"text": "hoverprobe"}, {"text": "\n"}, {"text": "HoverProbeDescription"}
+            ]}}
+        });
+        let projected = chat_component_projection(&language(), &component);
+        assert_eq!(projected["text"], json!("[hoverprobe (world)]"));
+        assert_eq!(projected["style"]["color"], json!("#55ff55"));
+        assert_eq!(
+            projected["events"],
+            json!([{"kind": "hover", "action": "show_text",
+                    "value": "hoverprobe\nHoverProbeDescription"}])
+        );
+    }
+
+    #[test]
+    fn chat_components_keep_click_payloads_and_report_unflattenable_lines() {
+        let click = chat_component_projection(
+            &language(),
+            &json!({"text": "run", "click_event": {"action": "run_command", "command": "/datapack list"}}),
+        );
+        assert_eq!(click["text"], json!("run"));
+        assert_eq!(click["style"]["color"], Value::Null);
+        assert_eq!(
+            click["events"],
+            json!([{"kind": "click", "action": "run_command", "value": "/datapack list"}])
+        );
+        let selector = chat_component_projection(&language(), &json!({"selector": "@s"}));
+        assert!(selector["text"]["error"].is_string());
+        assert_eq!(selector["events"], json!([]));
+        assert_eq!(selector["truncated"], json!(false));
+    }
+
+    /// An inherited event is one allocation repeated on every run: it is converted once, and the
+    /// inherited runs do not count against the distinct-event cap.
+    #[test]
+    fn chat_components_convert_an_inherited_event_once() {
+        let mut extra: Vec<Value> = (0..50).map(|i| json!({"text": format!("w{i} ")})).collect();
+        extra.push(json!({"text": "link", "click_event": {"action": "run_command",
+                                                          "command": "/run 1"}}));
+        let projected = chat_component_projection(
+            &language(),
+            &json!({"text": "", "hover_event": {"action": "show_text", "value": {"text": "tip"}},
+                    "extra": extra}),
+        );
+        assert_eq!(
+            projected["events"],
+            json!([
+                {"kind": "hover", "action": "show_text", "value": "tip"},
+                {"kind": "click", "action": "run_command", "value": "/run 1"},
+            ])
+        );
+        assert_eq!(projected["truncated"], json!(false));
+    }
+
+    /// The per-line caps: at most 64 distinct events, at most 4096 event characters, and the
+    /// line text at most 512 characters; each cut sets `truncated`.
+    #[test]
+    fn chat_components_bound_events_text_and_total_volume() {
+        let mut extra: Vec<Value> = (0..70)
+            .map(|i| json!({"text": format!("l{i} "),
+                            "click_event": {"action": "run_command", "command": format!("/cmd {i}")}}))
+            .collect();
+        let capped = chat_component_projection(&language(), &json!({"text": "", "extra": extra.clone()}));
+        assert_eq!(capped["events"].as_array().unwrap().len(), PROJECTED_EVENTS);
+        assert_eq!(capped["truncated"], json!(true));
+
+        extra = (0..40)
+            .map(|i| json!({"text": " ",
+                            "hover_event": {"action": "show_text", "value": {"text": "y".repeat(200) + &i.to_string()}}}))
+            .collect();
+        let budgeted = chat_component_projection(&language(), &json!({"text": "", "extra": extra}));
+        let chars: usize = budgeted["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["value"].as_str().unwrap_or_default().chars().count())
+            .sum();
+        assert_eq!(chars, PROJECTED_EVENT_TOTAL_CHARS);
+        assert_eq!(budgeted["truncated"], json!(true));
+
+        let long = chat_component_projection(&language(), &json!({"text": "z".repeat(600)}));
+        assert_eq!(long["text"].as_str().unwrap().chars().count(), PROJECTED_TEXT_CHARS);
+        assert_eq!(long["truncated"], json!(true));
+    }
+
+    /// A payload the client cannot name is marked unreadable instead of serialising arbitrary
+    /// JSON into the observation (the old fallback was `Value::to_string`).
+    #[test]
+    fn chat_components_do_not_serialise_an_unknown_payload() {
+        let projected = chat_component_projection(
+            &language(),
+            &json!({"text": "x", "click_event": {"action": "custom_action",
+                                                  "value": {"nested": [1, 2, 3]}}}),
+        );
+        assert_eq!(
+            projected["events"],
+            json!([{"kind": "click", "action": "custom_action", "value": Value::Null,
+                    "unreadable": true}])
+        );
+        assert_eq!(projected["truncated"], json!(true));
+        assert!(!projected.to_string().contains("nested"));
     }
 }
