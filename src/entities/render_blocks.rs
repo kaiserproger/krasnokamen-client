@@ -190,10 +190,7 @@ impl super::Store {
             .values()
             .filter(|block| draws_static(&block.type_name))
         {
-            let gateway = matches!(
-                block.type_name.as_str(),
-                "minecraft:end_gateway" | "minecraft:test_instance_block"
-            );
+            let gateway = block.type_name == "minecraft:end_gateway";
             let distance = (0..3)
                 .filter(|&i| i != 1 || !(gateway || block.type_name == "minecraft:beacon"))
                 .map(|i| (f64::from(block.position[i]) + 0.5 - camera[i]).powi(2))
@@ -382,26 +379,6 @@ impl super::Store {
                         )
                     }
                 }
-                "minecraft:structure_block" => {
-                    surfaces::structure(block, content, world, root, operator_overlay_visible, out)
-                }
-                "minecraft:test_instance_block" => surfaces::test_instance(
-                    block,
-                    content,
-                    &mut surfaces::TestInstanceFrame {
-                        origin,
-                        camera,
-                        camera_rotation,
-                        game_time,
-                        partial,
-                        scoping,
-                        visible: operator_overlay_visible,
-                        text: self.text.as_deref(),
-                        cache: &mut self.block_render_cache,
-                    },
-                    root,
-                    out,
-                ),
                 "minecraft:sign" | "minecraft:hanging_sign" => signs::append(
                     block,
                     content,
@@ -566,8 +543,6 @@ pub(crate) fn has_factory(name: &str) -> bool {
             | "minecraft:beacon"
             | "minecraft:skull"
             | "minecraft:banner"
-            | "minecraft:structure_block"
-            | "minecraft:test_instance_block"
             | "minecraft:shulker_box"
             | "minecraft:conduit"
             | "minecraft:bell"
