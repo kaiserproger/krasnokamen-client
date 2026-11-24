@@ -72,7 +72,17 @@ impl HeadTextures {
             };
         }
         if entries.skins.len() >= MAX_HEADS {
-            return Err("head texture registry full".into());
+            // Retain failures as a negative cache, but never let them deny new demand.
+            let victim = *entries
+                .skins
+                .iter()
+                .min_by_key(|(_, entry)| (!matches!(entry.state, State::Failed), entry.last_access))
+                .expect("full registry has an eviction candidate")
+                .0;
+            entries.skins.remove(&victim);
+            entries
+                .pending
+                .retain(|request| request.target != ProfileTextureTarget::Head(victim));
         }
         entries.skins.insert(
             key,
