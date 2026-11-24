@@ -632,16 +632,6 @@ impl App {
 
     fn dispatch_binding(&mut self, binding: controls::Binding, pressed: bool) {
         let inventory = self.session.screen() == "inventory";
-        if let Some(intent) = native_item_key(
-            &self.session.bindings,
-            binding,
-            pressed,
-            self.native_modifiers,
-            inventory,
-        ) {
-            self.manual(intent);
-            return;
-        }
         let Some(action) = self.session.bindings.action(binding) else {
             return;
         };
