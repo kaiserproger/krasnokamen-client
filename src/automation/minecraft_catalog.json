@@ -841,7 +841,7 @@
  },
  {
   "name": "minecraft_approach_entity",
-  "description": "Approach one client-visible entity through ordinary movement until it is in survival reach.",
+  "description": "Approach one client-visible entity through ordinary movement until it is in survival reach. The timeout may exceed one lease idle TTL (120 s) so a writer action can be observed while it outlives the deadline; the reply stays bounded by the request.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -853,7 +853,7 @@
     "timeout_seconds": {
      "type": "number",
      "minimum": 0.1,
-     "maximum": 120.0,
+     "maximum": 300.0,
      "default": 30.0
     }
    },
