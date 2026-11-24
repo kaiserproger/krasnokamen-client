@@ -181,6 +181,9 @@ impl Session {
                         "drop" if self.phase == "play" => {
                             self.interact(InteractionIntent::Drop { whole_stack: false })?;
                         }
+                        // A press is one click at the next tick even when its
+                        // release arrives before that tick (KeyMapping.click).
+                        "attack" | "use" if self.phase == "play" => self.player.click(key),
                         "swap_offhand" if self.phase == "play" => {
                             self.interact(InteractionIntent::SwapHands)?;
                         }
