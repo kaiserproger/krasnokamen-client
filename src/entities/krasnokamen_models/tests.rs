@@ -467,7 +467,20 @@ fn every_shipped_model_is_well_formed() {
                 png.is_file(),
                 "{file}: battle texture {path} does not exist"
             );
-            assert_eq!(png_size(&png), model.texture.size, "{file}: texture size");
+            // The battle pack ships its armour art at a higher texel density than the rig's
+            // UV grid: every `battle_*` rig declares the grid its UVs are authored in and the
+            // packed PNG is exactly four times that grid (crested_helm 64x64 vs 256x256, holy
+            // 128x128 vs 512x512, iron_plate 128x72 vs 512x288). `ModelFile::bake` normalizes
+            // UVs by the declared grid (`cube_quads(cube, tw, th)`), so a 4x image samples the
+            // same layout at four times the detail; demanding pixel equality would force the
+            // UVs to be renormalized against the PNG and break every rig's layout. A whole,
+            // equal factor on both axes still rejects a missing, stale or mis-scaled texture.
+            let [pw, ph] = png_size(&png);
+            let [tw, th] = model.texture.size;
+            assert!(
+                tw > 0 && th > 0 && pw % tw == 0 && ph % th == 0 && pw / tw == ph / th,
+                "{file}: battle texture {pw}x{ph} is not a whole multiple of the {tw}x{th} UV grid"
+            );
         } else if let Some(root) = &textures {
             let png = root.join(path);
             assert!(
