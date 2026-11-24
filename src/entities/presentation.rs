@@ -2195,15 +2195,6 @@ pub(super) fn role_pose(
     // The source owner advances WalkRule from interpolated position deltas.
     let phase = living.map_or(0., |state| state.walk.position(partial) * 0.6662);
     let amplitude = living.map_or(0., |state| state.walk.speed(partial));
-    // VillagerModel (villager, wandering trader, witch) swings legs at half the humanoid amplitude.
-    let leg_swing = if matches!(
-        e.type_name.as_str(),
-        "minecraft:villager" | "minecraft:wandering_trader" | "minecraft:witch"
-    ) {
-        0.5
-    } else {
-        1.
-    };
     let t = e.presented_transform(tick, partial);
     let body_yaw = living.map_or(t.yaw, |state| state.body(partial));
     let head_yaw = living.map_or(t.head_yaw, |state| state.head(partial));
@@ -2309,7 +2300,7 @@ pub(super) fn role_pose(
         yaw_rel = crate::motion::lerp(yaw_rel, desired, weight);
         pitch = crate::motion::lerp(pitch, look_pitch, weight);
     }
-    let swing = 1.4 * amplitude * leg_swing;
+    let swing = 1.4 * amplitude;
     let mut legs = [
         phase.cos() * swing,
         (phase + std::f32::consts::PI).cos() * swing,
