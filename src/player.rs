@@ -42,13 +42,6 @@ pub struct InteractionWorld<'a> {
     pub entities: &'a EntityStore,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EyeMedium {
-    Unloaded,
-    Air,
-    Fluid(FluidKind),
-}
-
 static EMPTY_FEATURES: LazyLock<Arc<BTreeSet<String>>> =
     LazyLock::new(|| Arc::new(BTreeSet::new()));
 
@@ -645,16 +638,12 @@ impl Player {
     pub fn look_direction(&self) -> [f64; 3] {
         math::view(self.pitch, self.yaw)
     }
-    pub fn eye_medium(&self, world: &World, content: &Content) -> Result<EyeMedium> {
+    pub fn eye_medium(&self, world: &World, content: &Content) -> Result<Option<FluidKind>> {
         let eye = self.eye_position();
         let p = eye.map(|v| v.floor() as i32);
-        // Teleport position may precede its chunk. Preserve unknown separately
-        // from received air; presentation can omit the fluid overlay meanwhile.
-        let Some(state) = world.block(p) else {
-            return Ok(EyeMedium::Unloaded);
-        };
+        let state = world.block(p).ok_or("unloaded_eye_environment")?;
         let Some(fluid) = content.info(state)?.fluid else {
-            return Ok(EyeMedium::Air);
+            return Ok(None);
         };
         let above = world
             .block([p[0], p[1] + 1, p[2]])
@@ -666,11 +655,7 @@ impl Player {
         } else {
             f64::from(fluid.height())
         };
-        Ok(if eye[1] < f64::from(p[1]) + height {
-            EyeMedium::Fluid(fluid.kind)
-        } else {
-            EyeMedium::Air
-        })
+        Ok((eye[1] < f64::from(p[1]) + height).then_some(fluid.kind))
     }
     pub fn apply(
         &mut self,

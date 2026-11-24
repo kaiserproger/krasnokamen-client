@@ -179,9 +179,9 @@ impl Session {
             .as_ref()
             .map(|content| player.eye_medium(&self.world, content))
         {
-            Some(Ok(crate::player::EyeMedium::Fluid(FluidKind::Water))) => json!("water"),
-            Some(Ok(crate::player::EyeMedium::Fluid(FluidKind::Lava))) => json!("lava"),
-            Some(Ok(crate::player::EyeMedium::Air)) => json!("air"),
+            Some(Ok(Some(FluidKind::Water))) => json!("water"),
+            Some(Ok(Some(FluidKind::Lava))) => json!("lava"),
+            Some(Ok(None)) => json!("air"),
             _ => Value::Null,
         };
         value["player"]["camera_roll_deg"] = json!(self.scene.roll_deg);
@@ -881,11 +881,9 @@ impl Session {
                     &self.world,
                     self.content.as_ref().ok_or("content unavailable")?,
                 )? {
-                    crate::player::EyeMedium::Fluid(FluidKind::Water) => CameraMedium::Water,
-                    crate::player::EyeMedium::Fluid(FluidKind::Lava) => CameraMedium::Lava,
-                    crate::player::EyeMedium::Air | crate::player::EyeMedium::Unloaded => {
-                        CameraMedium::Atmospheric
-                    }
+                    Some(FluidKind::Water) => CameraMedium::Water,
+                    Some(FluidKind::Lava) => CameraMedium::Lava,
+                    None => CameraMedium::Atmospheric,
                 };
                 let facts = PlayerEnvironmentFacts {
                     medium,
