@@ -1122,8 +1122,10 @@ impl Session {
             .set_interaction_seed(u64::from_ne_bytes(entropy));
         self.inventory.game_mode = mode;
         self.flat_world = flat;
-        self.screen_relay = Default::default();
-        self.screen_audio.clear();
+        if self.dimension.as_deref() != Some(dimension.as_str()) {
+            self.screen_relay = Default::default();
+            self.screen_audio.clear();
+        }
         self.dimension = Some(dimension.clone());
         self.far
             .enter_dimension(&dimension, self.address.as_deref());
