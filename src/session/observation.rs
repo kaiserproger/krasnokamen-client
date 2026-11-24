@@ -2546,18 +2546,15 @@ fn chat_component_projection(language: &crate::ui::text::Language, component: &V
     };
     let flat: String = runs.iter().map(|run| run.text.as_str()).collect();
     let (text, text_cut) = bounded_chars(&flat, PROJECTED_TEXT_CHARS);
-    let color = runs
-        .iter()
-        .find(|run| run.style.color_override)
-        .map(|run| {
-            let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
-            format!(
-                "#{:02x}{:02x}{:02x}",
-                channel(run.style.color[0]),
-                channel(run.style.color[1]),
-                channel(run.style.color[2])
-            )
-        });
+    let color = runs.iter().find(|run| run.style.color_override).map(|run| {
+        let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u32;
+        format!(
+            "#{:02x}{:02x}{:02x}",
+            channel(run.style.color[0]),
+            channel(run.style.color[1]),
+            channel(run.style.color[2])
+        )
+    });
     // Component styles inherit, so one hover set on the outer compound repeats on every run.
     // Compare the shared `Arc` before formatting: an inherited event is converted once, and the
     // caps count distinct events only.
@@ -2582,7 +2579,13 @@ fn chat_component_projection(language: &crate::ui::text::Language, component: &V
                 truncated = true;
                 break 'events;
             }
-            events.push(chat_event(language, kind, event, &mut event_chars, &mut truncated));
+            events.push(chat_event(
+                language,
+                kind,
+                event,
+                &mut event_chars,
+                &mut truncated,
+            ));
         }
     }
     json!({"text": text, "style": {"color": color}, "events": events, "truncated": truncated})
@@ -2619,11 +2622,21 @@ fn chat_event(
         "show_entity" => payload
             .get("name")
             .and_then(|name| language.plain(name).ok())
-            .or_else(|| payload.get("type").and_then(Value::as_str).map(str::to_owned)),
+            .or_else(|| {
+                payload
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            }),
         _ => payload
             .as_str()
             .map(str::to_owned)
-            .or_else(|| event.get("command").and_then(Value::as_str).map(str::to_owned))
+            .or_else(|| {
+                event
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .or_else(|| event.get("url").and_then(Value::as_str).map(str::to_owned)),
     };
     let Some(named) = named else {
@@ -2702,8 +2715,10 @@ mod chat_component_tests {
     #[test]
     fn chat_components_convert_an_inherited_event_once() {
         let mut extra: Vec<Value> = (0..50).map(|i| json!({"text": format!("w{i} ")})).collect();
-        extra.push(json!({"text": "link", "click_event": {"action": "run_command",
-                                                          "command": "/run 1"}}));
+        extra.push(
+            json!({"text": "link", "click_event": {"action": "run_command",
+                                                          "command": "/run 1"}}),
+        );
         let projected = chat_component_projection(
             &language(),
             &json!({"text": "", "hover_event": {"action": "show_text", "value": {"text": "tip"}},
@@ -2727,7 +2742,8 @@ mod chat_component_tests {
             .map(|i| json!({"text": format!("l{i} "),
                             "click_event": {"action": "run_command", "command": format!("/cmd {i}")}}))
             .collect();
-        let capped = chat_component_projection(&language(), &json!({"text": "", "extra": extra.clone()}));
+        let capped =
+            chat_component_projection(&language(), &json!({"text": "", "extra": extra.clone()}));
         assert_eq!(capped["events"].as_array().unwrap().len(), PROJECTED_EVENTS);
         assert_eq!(capped["truncated"], json!(true));
 
@@ -2746,7 +2762,10 @@ mod chat_component_tests {
         assert_eq!(budgeted["truncated"], json!(true));
 
         let long = chat_component_projection(&language(), &json!({"text": "z".repeat(600)}));
-        assert_eq!(long["text"].as_str().unwrap().chars().count(), PROJECTED_TEXT_CHARS);
+        assert_eq!(
+            long["text"].as_str().unwrap().chars().count(),
+            PROJECTED_TEXT_CHARS
+        );
         assert_eq!(long["truncated"], json!(true));
     }
 
