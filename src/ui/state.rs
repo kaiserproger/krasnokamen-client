@@ -2945,6 +2945,14 @@ impl UiState {
                 "q" | "Q" => (u8::from(m.control), ClickMode::Throw),
                 _ => return Ok(()),
             };
+            if mode == ClickMode::Swap
+                && inventory
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|stack| !stack.empty())
+            {
+                return Ok(());
+            }
             self.target(&id)?;
             match action {
                 NodeAction::Slot(slot) => {
