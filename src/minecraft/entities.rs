@@ -265,6 +265,10 @@ fn list_entity_value(session: &Session, entity: &Entity) -> Result<Value> {
                 .presented_transform(session.entities.frame_tick, session.entities.frame_partial)
                 .position
         );
+        value["predicted_velocity"] = json!(entity
+            .physical
+            .falling_velocity
+            .unwrap_or(entity.velocity));
         value["presentation_tick"] = json!(session.world_tick);
     }
     Ok(value)
