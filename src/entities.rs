@@ -832,8 +832,11 @@ impl Store {
             self.spatial.entry(new).or_default().insert(id);
         }
     }
-    /// `tick` and `partial` are the same pair `presented_transform` receives from the frame,
-    /// so `presented_position` is the transform the renderer draws for this observation.
+    /// `tick` and `partial` are the frame's own pair. `presented_position` is this entity's body
+    /// transform at that pair (`Entity::presented_transform`, without the passenger attachment the
+    /// renderer resolves through `Store::presented_transform`), so it matches what the frame draws
+    /// for a body and can differ from it for a passenger. Observation only: wire, renderer and
+    /// persisted state are unchanged.
     pub fn observation(&self, after: Option<i32>, limit: usize, tick: u64, partial: f32) -> Value {
         let limit = limit.min(512);
         let mut rows = Vec::with_capacity(limit);
