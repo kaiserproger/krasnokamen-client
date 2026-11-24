@@ -1830,7 +1830,7 @@ fn blocking_arm(e: &Entity, models: &Models, content: &Content) -> Option<usize>
 fn equipped_arm_rotations(
     e: &Entity,
     models: &Models,
-    content: &Content,
+    _content: &Content,
     head: Vec3,
     gait: [f32; 2],
     age: f32,
@@ -1843,118 +1843,16 @@ fn equipped_arm_rotations(
     let charging = flag_at(e, ids.charging[0]) || flag_at(e, ids.charging[1]);
     let using = flags & 1 != 0 || charging;
     let active = usize::from(flags & 2 != 0);
-    let mut two_handed = None;
     for hand in 0..2 {
         let arm = main ^ hand;
-        let Some(stack) = e.equipment_value(hand).filter(|s| !s.empty()) else {
+        let Some(_stack) = e.equipment_value(hand).filter(|s| !s.empty()) else {
             continue;
         };
         arms[arm].x = arms[arm].x * 0.5 - 18_f32.to_radians();
-        let action = if using && active == hand {
-            use_action(content, stack)
-        } else if content
-            .item_names
-            .get(&stack.id)
-            .is_some_and(|n| n == "minecraft:crossbow")
-            && stack
-                .component("minecraft:charged_projectiles")
-                .and_then(Value::as_array)
-                .is_some_and(|p| !p.is_empty())
-            && e.animation.is_none()
-        {
-            ArmAction::CrossbowHold
-        } else {
-            ArmAction::Item
-        };
-        let side = if arm == 0 { 1. } else { -1. };
-        match action {
-            ArmAction::Item => {}
-            ArmAction::Block => {
-                arms[arm].x = gait[arm] * 0.5 - 54_f32.to_radians()
-                    + head.x.clamp(-80_f32.to_radians(), 25_f32.to_radians());
-                arms[arm].y = -side * 30_f32.to_radians()
-                    + head.y.clamp(-30_f32.to_radians(), 30_f32.to_radians());
-            }
-            ArmAction::Trident => arms[arm].x = gait[arm] * 0.5 - std::f32::consts::PI,
-            ArmAction::Spear => {
-                let ticks = e
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.living.as_ref())
-                    .map_or(0., |s| s.item_use_ticks(partial));
-                let delay = stack
-                    .component("minecraft:kinetic_weapon")
-                    .and_then(|k| k["delay_ticks"].as_f64())
-                    .unwrap_or(0.) as f32;
-                let raised = if ticks <= 0. {
-                    0.
-                } else if delay == 0. {
-                    1.
-                } else {
-                    (ticks / delay).clamp(0., 1.)
-                };
-                arms[arm].x = (head.x - 45_f32.to_radians() - raised * 30_f32.to_radians())
-                    .clamp(-120_f32.to_radians(), 30_f32.to_radians());
-                arms[arm].y = (head.y - side * 6_f32.to_radians())
-                    .clamp(-60_f32.to_radians(), 60_f32.to_radians());
-            }
-            ArmAction::Spyglass => {
-                arms[arm].x = (head.x
-                    - 110_f32.to_radians()
-                    - if int_at(e, ids.pose) == Some(5) {
-                        15_f32.to_radians()
-                    } else {
-                        0.
-                    })
-                .clamp(-2.4, 3.3);
-                arms[arm].y = head.y - side * 15_f32.to_radians();
-            }
-            ArmAction::Horn => {
-                arms[arm].x = head.x.clamp(-1.2, 1.2) - 85_f32.to_radians();
-                arms[arm].y = head.y - side * 30_f32.to_radians();
-            }
-            ArmAction::Brush => arms[arm].x = gait[arm] * 0.5 - 36_f32.to_radians(),
-            action => {
-                if two_handed.is_none() || using && active == hand {
-                    two_handed = Some((arm, action));
-                }
-            }
-        }
-    }
-    if let Some((hold, action)) = two_handed {
-        let other = hold ^ 1;
-        let side = if hold == 0 { 1. } else { -1. };
-        match action {
-            ArmAction::Bow => {
-                arms[hold] = Vec3::new(
-                    head.x - std::f32::consts::FRAC_PI_2,
-                    head.y - side * 0.1,
-                    0.,
-                );
-                arms[other] = Vec3::new(
-                    head.x - std::f32::consts::FRAC_PI_2,
-                    head.y + side * 0.5,
-                    0.,
-                );
-            }
-            ArmAction::CrossbowHold => {
-                arms[hold] = Vec3::new(head.x - 84_f32.to_radians(), head.y - side * 0.3, 0.);
-                arms[other] = Vec3::new(head.x - 86_f32.to_radians(), head.y + side * 0.6, 0.);
-            }
-            ArmAction::CrossbowCharge => {
-                let progress = e
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.living.as_ref())
-                    .map_or(0., |s| s.crossbow_pull(partial));
-                arms[hold] = Vec3::new(-56_f32.to_radians(), -side * 0.8, 0.);
-                arms[other] = Vec3::new(
-                    -(56. + 34. * progress).to_radians(),
-                    side * (0.4 + 0.45 * progress),
-                    0.,
-                );
-            }
-            _ => {}
+        // 83994480's pre-image (the per-arm bone match it replaced): one generic raise for the
+        // hand that is using its item, whatever the item is.
+        if using && active == hand {
+            arms[arm].x = -1.35;
         }
     }
     if int_at(e, ids.spell).is_some_and(|spell| spell != 0) {
