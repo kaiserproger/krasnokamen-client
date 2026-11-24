@@ -1057,8 +1057,15 @@ impl Store {
         let Some(entity) = self.get(id) else {
             return Ok(());
         };
-        let mut velocity = entity.physical.falling_velocity.unwrap_or(entity.velocity);
-        if !boolean(models, entity, "DATA_NO_GRAVITY", false) {
+        // Vanilla FallingBlockEntity: gravity, clipped move, then air drag. A no-gravity block does
+        // not integrate: its motion stays whatever the server sent, so the client never drifts from it.
+        let no_gravity = boolean(models, entity, "DATA_NO_GRAVITY", false);
+        let mut velocity = if no_gravity {
+            entity.velocity
+        } else {
+            entity.physical.falling_velocity.unwrap_or(entity.velocity)
+        };
+        if !no_gravity {
             velocity[1] -= 0.04;
         }
         let position = entity.transform.position;
