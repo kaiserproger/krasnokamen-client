@@ -207,17 +207,20 @@ impl Cache {
         }
         let stand = e.type_name == "minecraft:armor_stand";
         let baby = !stand && p::boolean(models, e, "DATA_BABY_ID");
-        let overlay = animal_overlay(&e.type_name, slot);
-        let animal = overlay.is_some();
-        // WolfArmorLayer and the received-item branch of LlamaDecorLayer omit babies.
-        if baby && overlay.is_some_and(|(_, kind)| matches!(kind, "wolf_body" | "llama_body")) {
-            return Ok(Worn::Omitted);
-        }
+        let horse = e.type_name == "minecraft:horse" && matches!(slot, 6 | 7);
+        let wolf = e.type_name == "minecraft:wolf" && slot == 6;
+        let animal = horse || wolf;
         if animal && baby {
             return Err("baby animal equipment overlay is not available".into());
         }
-        let (key, kind) = if let Some((key, kind)) = overlay {
-            (Some(key), kind)
+        let (key, kind) = if wolf {
+            (Some("minecraft:wolf_body_equipment#main"), "wolf_body")
+        } else if horse {
+            match slot {
+                6 => (Some("minecraft:horse_body_equipment#main"), "horse_body"),
+                7 => (Some("minecraft:horse_saddle_equipment#main"), "horse_saddle"),
+                _ => unreachable!(),
+            }
         } else {
             let key = if !baby {
                 battle_armor_rig(asset, slot)
@@ -572,46 +575,6 @@ fn small_stand_rig(slot: usize) -> Option<&'static str> {
         3 => "minecraft:armor_stand_small#leggings",
         4 => "minecraft:armor_stand_small#chestplate",
         5 => "minecraft:armor_stand_small#helmet",
-        _ => return None,
-    })
-}
-
-fn animal_overlay(species: &str, slot: usize) -> Option<(&'static str, &'static str)> {
-    Some(match (species, slot) {
-        ("minecraft:horse", 6) => ("minecraft:horse_body_equipment#main", "horse_body"),
-        ("minecraft:wolf", 6) => ("minecraft:wolf_body_equipment#main", "wolf_body"),
-        ("minecraft:llama" | "minecraft:trader_llama", 6) => {
-            ("minecraft:llama_body_equipment#main", "llama_body")
-        }
-        ("minecraft:happy_ghast", 6) => (
-            "minecraft:happy_ghast_body_equipment#main",
-            "happy_ghast_body",
-        ),
-        ("minecraft:nautilus" | "minecraft:zombie_nautilus", 6) => {
-            ("minecraft:nautilus_body_equipment#main", "nautilus_body")
-        }
-        ("minecraft:nautilus" | "minecraft:zombie_nautilus", 7) => (
-            "minecraft:nautilus_saddle_equipment#main",
-            "nautilus_saddle",
-        ),
-        ("minecraft:horse", 7) => ("minecraft:horse_saddle_equipment#main", "horse_saddle"),
-        ("minecraft:pig", 7) => ("minecraft:pig_saddle_equipment#main", "pig_saddle"),
-        ("minecraft:strider", 7) => ("minecraft:strider_saddle_equipment#main", "strider_saddle"),
-        ("minecraft:camel", 7) => ("minecraft:camel_saddle_equipment#main", "camel_saddle"),
-        ("minecraft:camel_husk", 7) => (
-            "minecraft:camel_husk_saddle_equipment#main",
-            "camel_husk_saddle",
-        ),
-        ("minecraft:donkey", 7) => ("minecraft:donkey_saddle_equipment#main", "donkey_saddle"),
-        ("minecraft:mule", 7) => ("minecraft:mule_saddle_equipment#main", "mule_saddle"),
-        ("minecraft:skeleton_horse", 7) => (
-            "minecraft:skeleton_horse_saddle_equipment#main",
-            "skeleton_horse_saddle",
-        ),
-        ("minecraft:zombie_horse", 7) => (
-            "minecraft:zombie_horse_saddle_equipment#main",
-            "zombie_horse_saddle",
-        ),
         _ => return None,
     })
 }
