@@ -198,7 +198,22 @@ pub fn load_client_settings() -> BTreeMap<String, serde_json::Value> {
     load_client_settings_from(&path)
 }
 /// Best-effort atomic-ish save of managed settings (write + rename).
+///
+/// A test build never writes here: `cargo test` runs on the machine of whoever
+/// works on the client, and a unit test that captures a binding would otherwise
+/// rewrite that machine's real `client-settings.json` — saving `hotbar_2` on the
+/// middle mouse button silently took the `2` key away from every later game on
+/// this host (`controls_native_dispatch_uses_rebound_mouse_button`). A test that
+/// must observe persistence names its own path: `save_client_settings_to`, or
+/// `KRASNOKAMEN_CLIENT_SETTINGS`, which a test that wants this function to write
+/// sets itself.
 pub fn save_client_settings(settings: &BTreeMap<String, serde_json::Value>) {
+    #[cfg(test)]
+    {
+        if std::env::var_os("KRASNOKAMEN_CLIENT_SETTINGS").is_none() {
+            return;
+        }
+    }
     let Some(path) = client_settings_path() else {
         return;
     };
@@ -330,6 +345,81 @@ mod tests {
                 String::from_utf8_lossy(&output.stdout)
             );
         }
+    }
+
+    /// A unit test that saves a managed setting must not write the settings file of
+    /// the machine it runs on: `controls_native_dispatch_uses_rebound_mouse_button`
+    /// saved `hotbar_2` on the middle mouse button into the operator's real data root
+    /// and took the `2` key away from every later game on that host.
+    #[test]
+    fn a_test_build_never_writes_the_data_roots_settings_file() {
+        const CHILD: &str = "KRASNOKAMEN_SETTINGS_SAVE_TEST_CHILD";
+        fn settings_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    settings_files(&path, found);
+                } else if path
+                    .file_name()
+                    .is_some_and(|name| name == "client-settings.json")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        if std::env::var_os(CHILD).is_some() {
+            let root = crate::content_paths::default_root().unwrap();
+            crate::content_paths::apply_defaults(&root);
+            let path = root.join("client-settings.json");
+            assert_eq!(client_settings_path(), Some(path.clone()));
+            assert_eq!(
+                std::fs::read(&path).ok(),
+                None,
+                "the fixture root starts empty"
+            );
+            let mut settings = BTreeMap::new();
+            settings.insert(
+                "hotbar_2".to_owned(),
+                serde_json::json!({"Mouse": "Middle"}),
+            );
+            save_client_settings(&settings);
+            assert_eq!(
+                std::fs::read(&path).ok(),
+                None,
+                "a unit test rewrote {}",
+                path.display()
+            );
+            return;
+        }
+        let scratch =
+            std::env::temp_dir().join(format!("krasnokamen-settings-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "local_config::tests::a_test_build_never_writes_the_data_roots_settings_file",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", &scratch)
+            .env("XDG_DATA_HOME", &scratch)
+            .env("APPDATA", &scratch)
+            .env_remove("KRASNOKAMEN_CLIENT_SETTINGS")
+            .env_remove("KRASNOKAMEN_CLIENT_ROOT");
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let mut left = Vec::new();
+        settings_files(&scratch, &mut left);
+        let _ = std::fs::remove_dir_all(&scratch);
+        assert!(left.is_empty(), "the test wrote {left:?}");
     }
 
     #[test]
