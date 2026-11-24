@@ -207,26 +207,16 @@ impl Planner {
         }
         let x = start[0].floor() as i32;
         let z = start[2].floor() as i32;
-        // Prefer the center, then supporting columns touched by the actual body.
-        // A grounded edge pose still has to pass the same swept checks.
-        let (min, max) = self.body(start);
-        let min_x = min[0].floor() as i32;
-        let max_x = max[0].floor() as i32;
-        let footprint = (min[2].floor() as i32..=max[2].floor() as i32)
-            .flat_map(|z| (min_x..=max_x).map(move |x| [x, z]))
-            .filter(|column| *column != [x, z]);
+        self.column(space, x, z, low, high)?;
         let mut root = None;
-        'anchor: for [x, z] in std::iter::once([x, z]).chain(footprint) {
-            self.column(space, x, z, low, high)?;
-            let length = self.columns[&[x, z]].len();
-            for i in 0..length {
-                let node = self.columns[&[x, z]][i];
-                if (node.position()[1] - start[1]).abs() < 0.6
-                    && self.transition(space, start, node.position())?
-                {
-                    root = Some(node);
-                    break 'anchor;
-                }
+        let length = self.columns[&[x, z]].len();
+        for i in 0..length {
+            let node = self.columns[&[x, z]][i];
+            if (node.position()[1] - start[1]).abs() < 0.6
+                && self.transition(space, start, node.position())?
+            {
+                root = Some(node);
+                break;
             }
         }
         let Some(root) = root else {
