@@ -72,10 +72,10 @@ impl Sharing {
         use crate::ui::desktop::{DesktopAction, DesktopDialog};
         let request = self.pending.as_ref()?;
         Some(DesktopDialog {
-            title: "Allow desktop viewing?".into(),
+            title: "Allow screen and audio sharing?".into(),
             body: vec![
                 format!("{} wants to view your screens.", request.name),
-                "Pictures only, while looking. No remote input.".into(),
+                "Includes app audio, only while looking. No remote input.".into(),
             ],
             entries: vec![
                 (
@@ -86,7 +86,7 @@ impl Sharing {
                     },
                 ),
                 (
-                    "Allow viewing all my open screens".into(),
+                    "Allow all my open screens and their app audio".into(),
                     DesktopAction::ViewPermission {
                         request: request.number,
                         allow: true,
@@ -119,7 +119,7 @@ impl App {
                         .insert(request.viewer, request.name);
                 }
                 self.computer.message = if allow {
-                    "Viewing allowed while they look. F8 revokes ALL viewers; Shift+Esc closes"
+                    "Screens and app audio shared while they look. F8 revokes ALL viewers; Shift+Esc closes"
                 } else { "Viewing denied; desktop remains private" }.into();
                 Ok(())
             }
