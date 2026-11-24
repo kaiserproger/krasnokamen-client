@@ -2746,7 +2746,7 @@ pub(super) fn append_baked(
                 RenderLayer::Translucent => EntityMaterial::ItemTranslucent,
             }),
             q.alpha,
-            light,
+            q.light_with_emission(light),
             out,
         )?;
     }
@@ -2875,7 +2875,7 @@ pub(super) fn append_block_quads(
                     RenderLayer::Translucent => EntityMaterial::ItemTranslucent,
                 }),
                 quad.alpha,
-                light,
+                quad.light_with_emission(light),
                 out,
             )
         });

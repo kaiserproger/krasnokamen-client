@@ -321,7 +321,7 @@ fn model_quad(
             overlay_tint: [1.; 3],
             alpha: quad.alpha,
             texture_layer: quad.texture_layer,
-            light: light[i].light,
+            light: quad.light_with_emission(light[i].light),
             normal: tagged
                 .shader
                 .normal(normal_base, quad.positions[i][1], tagged.shader_upper),
