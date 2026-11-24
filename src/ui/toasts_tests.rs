@@ -261,6 +261,49 @@ fn progress_map_order_matches_the_java_hash_map() {
 }
 
 #[test]
+fn capture_deferring_ignores_a_live_toast_inside_a_settled_menu() {
+    use crate::protocol::content::TextureRegion;
+    use crate::ui::state::Screen;
+    let mut content = Content::test_cube();
+    content.creative_tabs_report = Arc::from(br#"{"tabs":[]}"#.as_slice());
+    content.insert_test_resource("assets/minecraft/lang/en_us.json", b"{}");
+    content.insert_test_font("minecraft:default", &json!({"providers":[]}));
+    let text = crate::ui::render::TextRenderer::load(&content).unwrap();
+    content.insert_test_texture(
+        "minecraft:gui/sprites/toast/system",
+        TextureRegion {
+            layer: 4,
+            uv: [0., 0., 0.625, 1.],
+            width: 160,
+            height: 64,
+        },
+    );
+    let mut ui = UiState::new_state(&content).unwrap();
+    ui.text = text.into();
+    ui.resize(1280, 720, 1.);
+    // A menu that is already open: no exit fade and past the open window, so
+    // only the toast repaints the overlay.
+    ui.screen = Screen::Pause;
+    ui.advance_animations(1.);
+    ui.advance_animations(9.);
+    assert!(!ui.capture_deferring(), "a settled menu never defers");
+    ui.toasts.add(Toast::system(
+        Arc::new(json!({"translate": "multiplayer.unsecureserver.toast.title"})),
+        None,
+        1,
+        0,
+        Some(90),
+        10_000.,
+    ));
+    ui.advance_animations(9.5);
+    assert!(ui.animating(), "the live toast repaints the HUD");
+    assert!(
+        !ui.capture_deferring(),
+        "a toast inside a menu is HUD content too: only the transition defers a capture"
+    );
+}
+
+#[test]
 fn capture_deferring_ignores_a_live_toast_in_play() {
     use crate::protocol::content::TextureRegion;
     use crate::ui::state::Screen;
