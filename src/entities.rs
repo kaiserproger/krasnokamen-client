@@ -834,7 +834,12 @@ impl Store {
             self.spatial.entry(new).or_default().insert(id);
         }
     }
-    pub fn observation(&self, after: Option<i32>, limit: usize) -> Value {
+    /// `tick` and `partial` are the frame's own pair. `presented_position` is this entity's body
+    /// transform at that pair (`Entity::presented_transform`, without the passenger attachment the
+    /// renderer resolves through `Store::presented_transform`), so it matches what the frame draws
+    /// for a body and can differ from it for a passenger. Observation only: wire, renderer and
+    /// persisted state are unchanged.
+    pub fn observation(&self, after: Option<i32>, limit: usize, tick: u64, partial: f32) -> Value {
         let limit = limit.min(512);
         let mut rows = Vec::with_capacity(limit);
         let mut bytes_used = 2048usize;
@@ -856,7 +861,8 @@ impl Store {
             }
             let e = &self.slots[slot];
             let mut row = json!({"network_id":id,"generation":e.handle.generation.to_string(),"uuid":e.uuid,"type_id":e.kind,"type":e.type_name,
-                "position":e.position,"velocity":e.velocity,"yaw":e.transform.yaw,"pitch":e.transform.pitch,"head_yaw":e.transform.head_yaw,
+                "position":e.position,"presented_position":e.presented_transform(tick, partial).position,
+                "velocity":e.velocity,"yaw":e.transform.yaw,"pitch":e.transform.pitch,"head_yaw":e.transform.head_yaw,
                 "on_ground":e.on_ground,"observed_tick":e.observed_tick.to_string(),"revision":e.revision.to_string(),"metadata":e.metadata,
                 "equipment":e.equipment,"effects":e.effects,"passengers":e.passengers,"vehicle":e.vehicle,"leash":e.leash,
                 "damage_tick":e.damage_tick.map(|v|v.to_string()),"death_tick":e.death_tick.map(|v|v.to_string()),

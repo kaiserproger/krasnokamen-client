@@ -487,7 +487,14 @@ pub(super) fn start(
     } else {
         8.
     };
-    let seconds = number(args, "timeout_seconds", Some(default), 0.1, 120.)?;
+    // A writer action that must outlive the lease idle TTL (120 s) needs a bound above it; the
+    // catalogue declares the same range for this one tool. Every other action stays at 120 s.
+    let maximum = if name == "minecraft_approach_entity" {
+        300.
+    } else {
+        120.
+    };
+    let seconds = number(args, "timeout_seconds", Some(default), 0.1, maximum)?;
     let wait = match name {
         "minecraft_list_entities" => {
             let radius = number(args, "radius", Some(32.), 0., 128.)?;

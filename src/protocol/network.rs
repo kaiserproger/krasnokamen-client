@@ -228,14 +228,21 @@ impl Network {
             state.outbound_backlog.fetch_sub(1, Ordering::AcqRel);
             return Err("outbound backlog exceeded: network writer stalled".into());
         }
-        self.outgoing.send((id, body)).map_err(|_| {
+        if self.outgoing.send((id, body)).is_err() {
             state.outbound_backlog.fetch_sub(1, Ordering::AcqRel);
-            state
+            // The I/O owner can end on the very packet that carries the server's kick: a send
+            // that races that end must not replace the reason with a local transport text
+            // (NATIVE-KICK-REASON-BROKEN-PIPE). The published terminal packet decides the
+            // session in the next frame; the command queued here is dropped with the writer.
+            if state.urgent.lock().is_some() {
+                return Ok(());
+            }
+            return Err(state
                 .terminal_error
                 .lock()
                 .clone()
-                .unwrap_or_else(|| "outbound queue closed: network thread ended".to_string())
-        })?;
+                .unwrap_or_else(|| "outbound queue closed: network thread ended".to_string()));
+        }
         #[cfg(windows)]
         self.worker_wake.unpark();
         Ok(())
@@ -819,6 +826,67 @@ mod tests {
             main_arm_right,
             language: Arc::from(language),
         })
+    }
+    fn detached_state(urgent: Option<Event>) -> Arc<ConnectionState> {
+        Arc::new(ConnectionState {
+            cancelled: AtomicBool::new(false),
+            recording_complete: AtomicBool::new(false),
+            outbound_backlog: AtomicUsize::new(0),
+            inbound_bytes: AtomicUsize::new(0),
+            inbound_events: AtomicUsize::new(0),
+            urgent: Mutex::new(urgent),
+            terminal_error: Mutex::new(None),
+            view_distance: AtomicU8::new(8),
+            main_arm_right: AtomicBool::new(true),
+            language: Mutex::new(Arc::from("en_us")),
+        })
+    }
+    /// A network whose I/O owner has already ended: the command channel's receiver is gone.
+    fn detached_network(state: Arc<ConnectionState>) -> Network {
+        let (_incoming_tx, incoming) = mpsc::channel();
+        let (outgoing, outgoing_rx) = mpsc::channel();
+        drop(outgoing_rx);
+        Network {
+            incoming,
+            outgoing,
+            state,
+            socket: None,
+            #[cfg(windows)]
+            worker_wake: thread::current(),
+            worker: None,
+        }
+    }
+    #[test]
+    fn kick_published_before_the_writer_ends_is_not_replaced_by_a_queue_error() {
+        // NATIVE-KICK-REASON-BROKEN-PIPE: the owner can end on the packet that carries the
+        // server's kick, and the session's own send then loses the race with that end. The
+        // reason already published for the next frame is the session's outcome, not the local
+        // "outbound queue closed" text.
+        let state = detached_state(Some(Event::Packet(
+            Phase::Play,
+            play::clientbound::DISCONNECT,
+            vec![7],
+        )));
+        let network = detached_network(state);
+        network
+            .send(0x1e, vec![1, 2, 3])
+            .expect("the published kick is the outcome, not a queue error");
+        match network.try_recv() {
+            Ok(Event::Packet(phase, id, body)) => {
+                assert_eq!((phase, id), (Phase::Play, play::clientbound::DISCONNECT));
+                assert_eq!(body, vec![7]);
+            }
+            Ok(_) => panic!("the published kick must be the next event"),
+            Err(_) => panic!("the published kick must still be readable"),
+        }
+    }
+    #[test]
+    fn a_send_after_a_silent_writer_exit_reports_the_closed_queue() {
+        let network = detached_network(detached_state(None));
+        assert_eq!(
+            network.send(0x1e, vec![1]).unwrap_err(),
+            "outbound queue closed: network thread ended"
+        );
     }
     #[test]
     fn blocking_reader_idle_shutdown_and_eof_are_terminal() {
