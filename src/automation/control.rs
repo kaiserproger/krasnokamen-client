@@ -325,7 +325,7 @@ impl Core {
             lease.observe_respawn(connection, dimension);
         }
         match &c.lease {
-            Some(l) if l.expires <= Instant::now() => {
+            Some(l) if l.active_actions == 0 && l.expires <= Instant::now() => {
                 (Some(("lease_expired", l.live.clone())), None)
             }
             Some(l) if l.connection != connection || l.dimension != dimension => {
