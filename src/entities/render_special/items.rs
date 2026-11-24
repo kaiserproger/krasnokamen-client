@@ -77,7 +77,7 @@ pub(crate) fn append_observed_item(
         seed,
         root,
         light,
-        block_world: _,
+        block_world,
     } = frame;
     let key = cache.ensure_observed_stack(content, observed)?;
     let Some(stack) = cache.observed_items[&key].stack.as_ref() else {
@@ -88,10 +88,31 @@ pub(crate) fn append_observed_item(
         "on_shelf_bottom" | "on_shelf_center" => "on_shelf",
         value => value,
     };
+    let mut world_context = None;
+    if let Some((position, yaw, (base, time_at))) = block_world
+        && dynamic_item(&mut cache.dynamic_models, content, stack)?
+        && let Some(mut world) = base.world.clone()
+    {
+        let point = position.map(|coordinate| f64::from(coordinate) + 0.5);
+        let (sun_angle, moon_phase) = time_at(point)?;
+        world.position = point;
+        world.yaw = yaw;
+        world.sun_angle = sun_angle;
+        world.moon_phase = moon_phase;
+        let key = (position, seed);
+        if cache.block_clock_needles.len() >= 4096 && !cache.block_clock_needles.contains_key(&key)
+        {
+            cache.block_clock_needles.pop_first();
+        }
+        world.needles = cache.block_clock_needles.entry(key).or_default().clone();
+        let mut state = base.clone();
+        state.world = Some(world);
+        world_context = Some(state);
+    }
     let state = ItemContext {
         display: display.into(),
         seed,
-        ..Default::default()
+        ..world_context.unwrap_or_default()
     };
     let (model, bounds) = items.model_with_bounds(content, stack, &state)?;
     let matrix = crate::ui::items::display_matrix(model, display);
