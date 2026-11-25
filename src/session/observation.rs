@@ -164,7 +164,13 @@ impl Session {
             // `server_position` so a gate can tell "the client never adopted the authoritative
             // position" from "the server keeps snapping it back", and `pose_known` so a held
             // loading gate is visible without inferring it from `world_ready`.
-            "local_position":player.position,"pose_known":player.pose_known});
+            "local_position":player.position,"pose_known":player.pose_known,
+            // The two samples `Player::predict` gates on: when either is absent the
+            // prediction waits for terrain and the player never steps or grounds.
+            "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
+            "below_block_loaded":self.world.block([player.position[0].floor() as i32,
+                (player.position[1]-0.5000001).floor() as i32,
+                player.position[2].floor() as i32]).is_some()});
         // Tick-path state: a physics step that never runs (an early return before `player.tick`)
         // leaves `tick_detail_ms[5]` at zero while the client keeps ticking.
         value["tick_path"] = json!({
@@ -1882,6 +1888,11 @@ mod destruction_tests {
         assert!(
             observation["player"]["pose_known"].is_boolean(),
             "pose_known must be reported as a boolean, not inferred from world_ready"
+        );
+        assert!(
+            observation["player"]["feet_block_loaded"].is_boolean()
+                && observation["player"]["below_block_loaded"].is_boolean(),
+            "the predict gate samples must be reported, not inferred"
         );
         assert_eq!(
             observation["player"]["server_position"],
