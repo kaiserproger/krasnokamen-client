@@ -503,24 +503,16 @@ impl Session {
                 })
     }
     pub(crate) fn play_world_presentation_ready(&self) -> bool {
-        if !self.player.pose_known || self.dimension.is_none() {
-            return false;
-        }
-        let camera = self.player.eye_position();
-        let block = camera.map(|coordinate| coordinate.floor() as i32);
-        if self.world.block(block).is_none()
-            || self.world.light_levels(block).iter().any(Option::is_none)
-        {
-            return false;
-        }
-        // The environment renderer samples biome columns around the camera.
-        // Keep the loading screen up until this required neighborhood is known.
-        let floor = camera.map(|coordinate| (coordinate * 0.25 - 0.5).floor() as i32);
-        let x_range = ((floor[0] - 2) * 4).div_euclid(16)..=((floor[0] + 3) * 4).div_euclid(16);
-        x_range.into_iter().all(|x| {
-            (((floor[2] - 2) * 4).div_euclid(16)..=((floor[2] + 3) * 4).div_euclid(16))
-                .all(|z| self.world.chunk([x, z]).is_some())
-        })
+        // Vanilla enters play once the level exists and the player is placed; a refused or
+        // not-yet-received chunk — including the camera's own — is a hole in the world, not a
+        // reason to hold the loading screen forever (NATIVE-INPLAY-BLOCKED-BY-MISSING-CHUNK,
+        // SP-PREPARING-TERRAIN-STUCK-SLOW-MACHINE). Requiring the camera block and its light, or
+        // the biome-neighbour chunks, kept the client out of play beside a refused chunk, and
+        // even "one received chunk" kept it out when a restart refused every chunk around the
+        // player. Absent columns stay unknown to the lightmap and the environment blend, and a
+        // terrain section that never arrives leaves its meshes absent rather than blocking
+        // (`terrain::spawn_meshes_ready` tolerates missing sections).
+        self.player.pose_known && self.dimension.is_some()
     }
     fn sync_ui_state(&mut self, world_ready: bool) -> Result<()> {
         let player_dead = self.player.death_message.is_some()
