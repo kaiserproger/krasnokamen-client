@@ -159,7 +159,20 @@ impl Session {
             "selected_hotbar_slot":self.inventory.selected_slot,"pose":player.pose,
             "hurt_tilt_deg":player.hurt_tilt_deg(self.client_tick,0.,self.damage_tilt_strength),
             "hurt_direction":player.hurt_direction,"hurt_tick":player.hurt_tick.map(|tick|tick.to_string()),
-            "server_position":player.server_position,"origin":"locally_predicted_reconciled_by_server"});
+            "server_position":player.server_position,"origin":"locally_predicted_reconciled_by_server",
+            // The local prediction the renderer and the physics use, named separately from
+            // `server_position` so a gate can tell "the client never adopted the authoritative
+            // position" from "the server keeps snapping it back", and `pose_known` so a held
+            // loading gate is visible without inferring it from `world_ready`.
+            "local_position":player.position,"pose_known":player.pose_known});
+        // Tick-path state: a physics step that never runs (an early return before `player.tick`)
+        // leaves `tick_detail_ms[5]` at zero while the client keeps ticking.
+        value["tick_path"] = json!({
+            "world_tick": self.world_tick,
+            "server_frozen": self.server_frozen,
+            "step_ticks": self.step_ticks,
+            "detail_ms": self.tick_detail_ms,
+        });
         // Raw server metadata, not the locally predicted pose. The local player
         // normally has no AddEntity row; SetEntityData is retained separately.
         value["player"]["received_metadata"] = json!(
@@ -1843,6 +1856,40 @@ mod destruction_tests {
             !session.play_world_presentation_ready(),
             "an unplaced player still holds the loading screen"
         );
+    }
+
+    /// The observation names the local prediction and the tick path: a gate that reads only the
+    /// reported position cannot tell "the client never adopted the authoritative position" from
+    /// "the server keeps snapping it back", and a physics step that never runs leaves
+    /// `tick_detail_ms[5]` at zero while the client keeps ticking
+    /// (CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK).
+    #[test]
+    fn observation_reports_the_local_prediction_and_the_tick_path() {
+        let mut session = crate::session::mining_start_tests::session();
+        // The player block is only reported in play (the tool payload early-returns otherwise).
+        session.phase = "play".into();
+        session.dimension = Some("minecraft:overworld".into());
+        session.player.pose_known = true;
+        session.player.position = [192.5, 77.0, -447.5];
+        session.player.server_position = Some([192.5, 77.0, -447.5]);
+        session.world_tick = 7;
+        let observation = session.minecraft_observation();
+        assert_eq!(
+            observation["player"]["local_position"],
+            json!([192.5, 77.0, -447.5])
+        );
+        assert_eq!(observation["player"]["x"], json!(192.5));
+        assert!(
+            observation["player"]["pose_known"].is_boolean(),
+            "pose_known must be reported as a boolean, not inferred from world_ready"
+        );
+        assert_eq!(
+            observation["player"]["server_position"],
+            json!([192.5, 77.0, -447.5])
+        );
+        assert_eq!(observation["tick_path"]["world_tick"], json!(7));
+        assert!(observation["tick_path"]["detail_ms"].is_array());
+        assert!(observation["tick_path"]["server_frozen"].is_boolean());
     }
 
     /// Regression (P5): the server's `krasnokamen:lod/hello` offer is accepted and
