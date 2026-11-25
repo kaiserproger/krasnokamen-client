@@ -1042,11 +1042,14 @@ impl Session {
                     .map(Vec::len)
                     .sum::<usize>();
                 self.scene.entity_presentation.entity_indices = entity_indices;
-                // Counts only (O(materials)); the per-layer bounds are built when a frame is
-                // captured, so the entity pass costs nothing extra per rendered frame.
-                self.scene.entity_presentation.entity_indices_by_material =
-                    crate::entities::material_totals(&self.scene.dynamic, &entity_material_bases);
+                // Nothing is built here: store where the pass began (a fixed-size array) and let
+                // capture derive both the per-material counts and the per-layer bounds, so a
+                // rendered frame allocates nothing for the summary.
                 self.scene.entity_presentation.entity_material_bases = Some(entity_material_bases);
+                self.scene
+                    .entity_presentation
+                    .entity_indices_by_material
+                    .clear();
                 self.scene.entity_presentation.entity_layer_geometry.clear();
                 let blocks = self.entities.append_static_block_geometry(
                     crate::entities::StaticBlockSceneFrame {
