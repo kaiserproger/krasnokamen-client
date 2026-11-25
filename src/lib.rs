@@ -841,16 +841,24 @@ impl App {
                         Ok(minecraft::Outcome::Complete(mut value)) => {
                             // The renderer owns data.render in the shared observation; mirror
                             // it into minecraft_observe so F3/drawn-index assertions read it.
-                            if name == "minecraft_observe" && value.get("render").is_none() {
-                                let render = self
+                            if name == "minecraft_observe" {
+                                let shared = self
                                     .shared
                                     .observation
                                     .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .data["render"]
-                                    .clone();
-                                if !render.is_null() {
-                                    value["render"] = render;
+                                    .unwrap_or_else(|e| e.into_inner());
+                                if value.get("render").is_none() {
+                                    let render = shared.data["render"].clone();
+                                    if !render.is_null() {
+                                        value["render"] = render;
+                                    }
+                                }
+                                // The physics gate: a local player that refuses to predict (an
+                                // unloaded neighbour, a blocked collision scan) has no movement
+                                // and no `on_ground`, and this is the only value that names why.
+                                if value.get("movement_blocked").is_none() {
+                                    value["movement_blocked"] =
+                                        shared.data["movement_blocked"].clone();
                                 }
                             }
                             let _ = request.reply.send(Ok(value));
