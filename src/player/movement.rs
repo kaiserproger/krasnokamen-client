@@ -65,6 +65,7 @@ impl Player {
         out: &mut Vec<PacketCommand>,
     ) -> Result<()> {
         self.predict_ticks = self.predict_ticks.saturating_add(1);
+        self.last_stage = 100;
         let tick_start_position = self.position;
         let spin_start = self.bounds();
         if self.jump_delay > 0 {
@@ -92,6 +93,7 @@ impl Player {
         self.vehicle = None;
         self.vehicle_prediction = None;
         let underwater = self.update_eye_environment(world, content)?;
+        self.last_stage = 101;
         let Some(env) = self.environment(world, content)? else {
             // LocalPlayer waits for terrain rather than predicting into a missing
             // column. Keep the session and teleport acknowledgement alive.
@@ -99,6 +101,7 @@ impl Player {
             self.terrain_waits = self.terrain_waits.saturating_add(1);
             return Ok(());
         };
+        self.last_stage = 102;
         // Overlapping living entities push the local player away (vanilla client
         // `LivingEntity.pushEntities` -> `Entity.push`), while he is pushable: alive, not a
         // spectator, not on a climbable (`env.climbable` is `Player.onClimbable`).
@@ -107,6 +110,7 @@ impl Player {
             self.velocity[0] += push[0];
             self.velocity[2] += push[1];
         }
+        self.last_stage = 103;
         if !self.abilities.flying {
             apply_flow(
                 &mut self.velocity,
@@ -205,6 +209,7 @@ impl Player {
             self.gliding = false;
         }
         self.choose_pose(world, content, inventory, entities, input, world_tick)?;
+        self.last_stage = 104;
         if self.velocity[0] * self.velocity[0] + self.velocity[2] * self.velocity[2] < 9e-6 {
             self.velocity[0] = 0.;
             self.velocity[2] = 0.;

@@ -178,7 +178,7 @@ impl Session {
             // The branch `predict` takes decides whether gravity, buoyancy or nothing at all
             // reaches `wanted`; a still, ungrounded player needs this before anyone reads the
             // collision code.
-            "gliding":player.gliding,"swimming":player.swimming,"last_branch":player.last_branch,
+            "gliding":player.gliding,"swimming":player.swimming,"last_branch":player.last_branch,"last_stage":player.last_stage,
             "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
             "below_block_loaded":self.world.block([player.position[0].floor() as i32,
                 (player.position[1]-0.5000001).floor() as i32,
