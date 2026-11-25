@@ -801,16 +801,17 @@ fn append_entity_fire(
     let center = Vec3::from_array(std::array::from_fn(|i| (position[i] - origin[i]) as f32));
     // Vanilla billboards the bands with the camera's yaw about the Y axis.
     let rotation = Mat4::from_rotation_y((180. - camera_yaw).to_radians());
-    let width = dimensions.width * scale * 1.4;
-    let height = dimensions.height * scale;
+    let unit = dimensions.width * scale * 1.4;
     let textures = [
         texture(content, "block/fire_0")?,
         texture(content, "block/fire_1")?,
     ];
-    let mut y = 0.;
-    let mut half = width * 0.5;
+    let mut y_top = dimensions.height * scale / unit;
+    let mut y_bottom = 0.;
+    let mut half = 0.5;
+    let mut z = 0.3 - (y_top as i32) as f32 * 0.02;
     let mut band = 0;
-    while y < height && half > 0.001 {
+    while y_top > 0. {
         let tex = textures[band % 2];
         let [u0, v0, u1, v1] = tex.uv;
         // Vanilla mirrors the sprite's u on the first pair of bands and every other pair after it.
@@ -819,14 +820,13 @@ fn append_entity_fire(
         } else {
             (u1, u0)
         };
-        let z = width * 0.5 + 0.02 + band as f32 * 0.001;
         let positions = [
-            Vec3::new(-half, y, z),
-            Vec3::new(half, y, z),
-            Vec3::new(half, y + width, z),
-            Vec3::new(-half, y + width, z),
+            Vec3::new(-half, -y_bottom, z),
+            Vec3::new(half, -y_bottom, z),
+            Vec3::new(half, 1.4 - y_bottom, z),
+            Vec3::new(-half, 1.4 - y_bottom, z),
         ]
-        .map(|p| (center + rotation.transform_vector3(p)).to_array());
+        .map(|p| (center + rotation.transform_vector3(p * unit)).to_array());
         emit(
             positions,
             [[left, v1], [right, v1], [right, v0], [left, v0]],
@@ -837,8 +837,10 @@ fn append_entity_fire(
             [15., 15.],
             out,
         )?;
-        y += width * 0.45;
+        y_top -= 0.45;
+        y_bottom -= 0.45;
         half *= 0.9;
+        z -= 0.03;
         band += 1;
     }
     Ok(())
