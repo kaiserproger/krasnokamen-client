@@ -252,6 +252,21 @@ pub struct Player {
     pub corrections: u64,
     pub last_correction_distance: f64,
     pub movement_blocked: Option<String>,
+    /// Ticks on which `predict` returned before any movement because `environment()` found no
+    /// terrain (the "LocalPlayer waits for terrain" path). A player that never grounds while
+    /// `feet_block_loaded`/`below_block_loaded` read loaded shows this counter advancing.
+    pub terrain_waits: u64,
+    /// Ticks on which `predict` ran at all: a still, ungrounded player with a rising counter
+    /// ran the predictor and found nothing to do, a flat counter means the tick never got there.
+    pub predict_ticks: u64,
+    /// The branch `predict` took on its last run: 0 none, 1 vehicle, 2 spectator, 3 water,
+    /// 4 lava, 5 gliding, 6 normal, 7 flight. A still, ungrounded player with 6 never
+    /// reached the movement math and one with 3/4/5 is in the wrong medium.
+    pub last_branch: u8,
+    /// How far `predict` got on its last run, for bisecting an early return that leaves no
+    /// other trace: 100 entered, 101 eye environment, 102 environment, 103 entity push,
+    /// 104 pose chosen. 0 means `Player::tick` did not call the predictor at all.
+    pub last_stage: u8,
     pub permission_level: Option<u8>,
     pub rain_at_position: Option<bool>,
     pub fishing_hook: Option<Handle>,
@@ -418,6 +433,10 @@ impl Default for Player {
             last_sent_grounded: false,
             last_sent_collision: false,
             position_reminder: 0,
+            terrain_waits: 0,
+            predict_ticks: 0,
+            last_branch: 0,
+            last_stage: 0,
             vehicle_prediction: None,
             vehicle_seat_motion: None,
         }

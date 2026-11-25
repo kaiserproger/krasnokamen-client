@@ -1073,12 +1073,9 @@ impl Store {
             min: std::array::from_fn(|i| body.min[i] + velocity[i].min(0.)),
             max: std::array::from_fn(|i| body.max[i] + velocity[i].max(0.)),
         };
-        // Collision cannot be predicted until the surrounding chunks arrive.
-        // Keep this entity active so the next tick can use the received terrain.
-        match collision::gather(world, content, self, tick, swept, colliders) {
-            Err(error) if error == "unloaded_collision_neighborhood" => return Ok(()),
-            result => result?,
-        }
+        // The unheld cells in the swept box are solid cubes, exactly as the server treats them,
+        // so a falling block rests on them instead of waiting for the chunk.
+        collision::gather(world, content, self, tick, swept, colliders)?;
         let moved = collision::collide(body, colliders, velocity);
         let entity = self.get_mut(id).unwrap();
         entity.previous = entity.transform;

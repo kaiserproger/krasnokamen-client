@@ -64,6 +64,8 @@ impl Player {
         world_tick: u64,
         out: &mut Vec<PacketCommand>,
     ) -> Result<()> {
+        self.predict_ticks = self.predict_ticks.saturating_add(1);
+        self.last_stage = 100;
         let tick_start_position = self.position;
         let spin_start = self.bounds();
         if self.jump_delay > 0 {
@@ -76,6 +78,7 @@ impl Player {
             self.sprint_trigger -= 1;
         }
         if let Some(vehicle) = entities.vehicle_of(self.entity_id) {
+            self.last_branch = 1;
             self.vehicle = Some(vehicle);
             self.predict_vehicle(
                 world, content, inventory, entities, input, tick, world_tick, out,
@@ -90,12 +93,15 @@ impl Player {
         self.vehicle = None;
         self.vehicle_prediction = None;
         let underwater = self.update_eye_environment(world, content)?;
+        self.last_stage = 101;
         let Some(env) = self.environment(world, content)? else {
             // LocalPlayer waits for terrain rather than predicting into a missing
             // column. Keep the session and teleport acknowledgement alive.
             self.velocity = [0.; 3];
+            self.terrain_waits = self.terrain_waits.saturating_add(1);
             return Ok(());
         };
+        self.last_stage = 102;
         // Overlapping living entities push the local player away (vanilla client
         // `LivingEntity.pushEntities` -> `Entity.push`), while he is pushable: alive, not a
         // spectator, not on a climbable (`env.climbable` is `Player.onClimbable`).
@@ -104,6 +110,7 @@ impl Player {
             self.velocity[0] += push[0];
             self.velocity[2] += push[1];
         }
+        self.last_stage = 103;
         if !self.abilities.flying {
             apply_flow(
                 &mut self.velocity,
@@ -202,6 +209,7 @@ impl Player {
             self.gliding = false;
         }
         self.choose_pose(world, content, inventory, entities, input, world_tick)?;
+        self.last_stage = 104;
         if self.velocity[0] * self.velocity[0] + self.velocity[2] * self.velocity[2] < 9e-6 {
             self.velocity[0] = 0.;
             self.velocity[2] = 0.;
@@ -270,6 +278,7 @@ impl Player {
         let speed = self.attribute("minecraft:movement_speed") as f32
             * if self.sprinting { 1.3 } else { 1. };
         if self.game_mode == 3 {
+            self.last_branch = 2;
             self.add_relative(
                 movement,
                 self.abilities.flying_speed * if self.sprinting { 2. } else { 1. },
@@ -287,6 +296,17 @@ impl Player {
         if self.gliding && env.climbable {
             self.gliding = false;
         }
+        self.last_branch = if flight {
+            7
+        } else if env.water > 0. {
+            3
+        } else if env.lava > 0. {
+            4
+        } else if self.gliding {
+            5
+        } else {
+            6
+        };
         if env.water > 0. && !flight {
             if self.swimming {
                 let look = self.look_direction()[1];
@@ -533,9 +553,10 @@ impl Player {
         pos: [i32; 3],
         fluid: FluidState,
     ) -> Result<f64> {
-        let above = world
-            .block([pos[0], pos[1] + 1, pos[2]])
-            .ok_or("unloaded_fluid_neighborhood")?;
+        // A cell of an unheld chunk is solid, and solid holds no fluid.
+        let Some(above) = world.block([pos[0], pos[1] + 1, pos[2]]) else {
+            return Ok(f64::from(fluid.height()));
+        };
         Ok(
             if content
                 .info(above)?
@@ -556,7 +577,10 @@ impl Player {
         kind: FluidKind,
     ) -> Result<bool> {
         let p = point.map(|v| v.floor() as i32);
-        let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+        // A cell of an unheld chunk is solid, and solid holds no fluid.
+        let Some(state) = world.block(p) else {
+            return Ok(false);
+        };
         let Some(f) = content.info(state)?.fluid else {
             return Ok(false);
         };
@@ -802,9 +826,11 @@ impl Player {
                 (self.position[1] - 0.2).floor() as i32,
                 self.position[2].floor() as i32,
             ];
-            let state = world
-                .block(below)
-                .ok_or("unloaded_collision_neighborhood")?;
+            // A cell of an unheld chunk is solid and has no bounce material.
+            let Some(state) = world.block(below) else {
+                self.velocity[1] = 0.;
+                return Ok(());
+            };
             self.velocity[1] = if (content.name(state) == Some("minecraft:slime_block")
                 || content.block_has_tag(state, "minecraft:beds")?)
                 && !input.has(5)
@@ -831,10 +857,14 @@ impl Player {
         // Entity.move applies the destination block's factor before travel applies drag/gravity.
         if !self.abilities.flying && !self.gliding {
             let p = self.position.map(|v| v.floor() as i32);
-            let inside = world.block(p).ok_or("unloaded_collision_neighborhood")?;
-            let below = world
-                .block([p[0], (self.position[1] - 0.5000001).floor() as i32, p[2]])
-                .ok_or("unloaded_collision_neighborhood")?;
+            let Some(inside) = world.block(p) else {
+                return Ok(());
+            };
+            let Some(below) =
+                world.block([p[0], (self.position[1] - 0.5000001).floor() as i32, p[2]])
+            else {
+                return Ok(());
+            };
             let factor = self.block_factor(content, inside, below, false)?;
             let factor =
                 factor + (1. - factor) * self.attribute("minecraft:movement_efficiency") as f32;
@@ -1197,9 +1227,10 @@ pub(super) fn contains_fluid(world: &World, content: &Content, bounds: Bounds) -
     for y in bounds.min[1].floor() as i32..bounds.max[1].ceil() as i32 {
         for z in bounds.min[2].floor() as i32..bounds.max[2].ceil() as i32 {
             for x in bounds.min[0].floor() as i32..bounds.max[0].ceil() as i32 {
-                let state = world
-                    .block([x, y, z])
-                    .ok_or("unloaded_fluid_neighborhood")?;
+                // A cell of an unheld chunk is solid and holds no fluid.
+                let Some(state) = world.block([x, y, z]) else {
+                    continue;
+                };
                 if content.info(state)?.fluid.is_some() {
                     return Ok(true);
                 }
@@ -1270,7 +1301,10 @@ pub(super) fn fluid_contact_scan(
         for y in scan.min[1].floor() as i32..scan.max[1].ceil() as i32 {
             for z in scan.min[2].floor() as i32..scan.max[2].ceil() as i32 {
                 let position = [x, y, z];
-                let state = world.block(position).ok_or("unloaded_fluid_neighborhood")?;
+                // A cell of an unheld chunk is solid and holds no fluid.
+                let Some(state) = world.block(position) else {
+                    continue;
+                };
                 let Some(fluid) = content.info(state)?.fluid else {
                     continue;
                 };
@@ -1338,7 +1372,13 @@ pub(super) fn fluid_flow(
         pos,
         fluid,
         |p| {
-            let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+            // An unheld cell is solid: it blocks the flow and carries no fluid of its own.
+            let Some(state) = world.block(p) else {
+                return Ok(crate::protocol::models::fluids::FluidSample {
+                    fluid: None,
+                    blocks_motion: true,
+                });
+            };
             let info = content.info(state)?;
             Ok(crate::protocol::models::fluids::FluidSample {
                 fluid: info.fluid,
@@ -1346,7 +1386,12 @@ pub(super) fn fluid_flow(
             })
         },
         |p, direction| {
-            let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+            // A whole cube is a solid face on every side, exactly as the server's own sampler
+            // treats an unheld cell. `false` here took the downward pull away from a falling
+            // stream beside the hole; the pull a player feels is client-computed either way.
+            let Some(state) = world.block(p) else {
+                return Ok(true);
+            };
             content.fluid_solid_face(state, fluid.kind, direction)
         },
     )
