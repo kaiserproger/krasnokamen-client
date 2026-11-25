@@ -1876,31 +1876,75 @@ mod destruction_tests {
         );
     }
 
-    /// The observation names the local prediction and the tick path: a gate that reads only the
-    /// reported position cannot tell "the client never adopted the authoritative position" from
-    /// "the server keeps snapping it back", and a physics step that never runs leaves
-    /// `tick_detail_ms[5]` at zero while the client keeps ticking
-    /// (CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK).
-    #[test]
-    fn a_predictor_that_stops_early_names_the_reason() {
-        // CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK: the scene measured a player whose
-        // predictor entered (predict_ticks climbing) but returned before the movement math
-        // (`last_stage` 103) with no `movement_blocked` at all. Either outcome may be right,
-        // but never both: a frozen player either names its refusal or completes the stage.
-        use crate::player::InteractionWorld;
+    /// The fixture content carries no `minecraft:block` registry, and a survival prediction asks it
+    /// for block tags (`climbable`, `trapdoors`); without the registry every tick stops with
+    /// `"unknown registry minecraft:block"` before the movement math, which is why a test that
+    /// accepted any `movement_blocked` could not tell a refusal from the scan under test. Two
+    /// holders match the fixture's two states and no tag lists them.
+    fn with_block_registry(session: &mut Session) {
+        session
+            .content
+            .as_mut()
+            .expect("content")
+            .set_registries(BTreeMap::from([(
+                "minecraft:block".into(),
+                vec![
+                    ("test:air".into(), Value::Null),
+                    ("test:cube".into(), Value::Null),
+                ],
+            )]));
+    }
+
+    /// A survival session on a delivered floor at y = 3, with the body standing at `x` beside the
+    /// column x = 16 that no chunk holds: the fixture world is one 16-cube chunk, exactly the
+    /// scene's geometry (a body standing on loaded ground one step from the quarantined column, so
+    /// the scan's one-cell margin `lo = floor(min) - 1` reaches it).
+    fn session_beside_an_unheld_column(x: f64) -> Session {
         let mut session = crate::session::mining_start_tests::session();
-        session.player.pose_known = true;
-        // The body's one-cell collision margin (player/collision.rs:511-531) reaches x = 16,
-        // which no chunk covers: the same shape as a refused column beside the player.
-        session.player.position = [15.5, 4.0, 8.5];
+        with_block_registry(&mut session);
+        assert!(
+            session.world.block([16, 4, 8]).is_none(),
+            "the scene needs a column no chunk holds at x = 16"
+        );
+        for z in 0..16 {
+            for cell_x in 0..16 {
+                session
+                    .world
+                    .set([cell_x, 3, z], 1, |state| Ok(state == 0))
+                    .unwrap();
+            }
+        }
+        // Survival: spectator skips the collision solve and `choose_pose` altogether.
+        session.player.set_mode(0).unwrap();
+        session
+            .player
+            .correct([x, 4.0, 8.5], [0.; 3], 0., 0., 0)
+            .unwrap();
+        session
+    }
+
+    /// CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK, placement leg: a player on a delivered floor
+    /// beside the quarantined column grounds and keeps predicting. The server's own sampler
+    /// resolves a cell of an unheld chunk as `BlockMaterial::Solid`, so the client must produce a
+    /// full cube and stand on the loaded ground instead of refusing the whole prediction (which
+    /// leaves the player ungrounded for good).
+    ///
+    /// CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK, pose leg: the scan's one-cell margin reaches
+    /// that column, and `choose_pose` reads an empty collider list as "this pose fits". A margin
+    /// cube that is not filtered by `intersects(bounds)` therefore freezes the pose beside the
+    /// column: the player can never sneak. A still player cannot show this in the scene, so it is
+    /// asserted here.
+    #[test]
+    fn a_player_beside_an_unheld_column_grounds_and_can_sneak() {
+        let mut session = session_beside_an_unheld_column(15.5);
         let content = session.content.take().expect("content");
-        let keys = std::collections::BTreeSet::new();
         let mut out = Vec::new();
-        for tick in 0..3 {
+        let mut tick = |session: &mut Session, held: &[&str], tick: u64| {
+            let keys: BTreeSet<String> = held.iter().map(|key| (*key).to_string()).collect();
             session
                 .player
                 .tick(
-                    InteractionWorld {
+                    crate::player::InteractionWorld {
                         world: &session.world,
                         content: &content,
                         inventory: &session.inventory,
@@ -1912,14 +1956,84 @@ mod destruction_tests {
                     &mut out,
                 )
                 .unwrap();
+        };
+        for step in 0..3 {
+            tick(&mut session, &[], step);
         }
         assert!(
-            session.player.last_stage >= 104 || session.player.movement_blocked.is_some(),
-            "predict left stage {} with movement_blocked {:?}: a frozen player must name its cause",
-            session.player.last_stage,
+            session.player.movement_blocked.is_none(),
+            "an unheld margin cell is no reason to abandon the prediction, got {:?}",
             session.player.movement_blocked
         );
+        assert!(
+            session.player.grounded,
+            "a player on a delivered floor beside an unheld column grounds, y {} velocity {:?}",
+            session.player.position[1], session.player.velocity
+        );
+        assert_eq!(session.player.pose, crate::player::Pose::Standing);
+        tick(&mut session, &["sneak"], 3);
+        assert_eq!(
+            session.player.pose,
+            crate::player::Pose::Crouching,
+            "sneaking beside the unheld column must choose the crouching pose (x {})",
+            session.player.position[0]
+        );
+        assert!(session.player.movement_blocked.is_none());
     }
+
+    /// CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK, walk leg: a step toward the quarantined column is
+    /// predicted and stopped by its face — a solid cube, neither a refused scan (the pre-fix
+    /// `"unloaded_collision_neighborhood"`, which froze the body at its start) nor air (which would
+    /// walk into the column). The body stops one half-width from the column edge and stays grounded.
+    #[test]
+    fn an_unheld_cell_is_solid_in_the_collision_scan() {
+        let mut session = session_beside_an_unheld_column(15.0);
+        let content = session.content.take().expect("content");
+        let mut out = Vec::new();
+        let mut tick = |session: &mut Session, tick: u64| {
+            // `HeldInput::strafe` is left - right, so "left" walks toward +x at yaw 0.
+            let keys: BTreeSet<String> = ["left"].iter().map(|key| key.to_string()).collect();
+            session
+                .player
+                .tick(
+                    crate::player::InteractionWorld {
+                        world: &session.world,
+                        content: &content,
+                        inventory: &session.inventory,
+                        entities: &session.entities,
+                    },
+                    &keys,
+                    tick,
+                    tick,
+                    &mut out,
+                )
+                .unwrap();
+        };
+        for step in 0..20 {
+            tick(&mut session, step);
+        }
+        assert!(
+            session.player.movement_blocked.is_none(),
+            "an unheld cell must not refuse the prediction, got {:?}",
+            session.player.movement_blocked
+        );
+        assert!(
+            (session.player.position[0] - 15.7).abs() < 0.05,
+            "the body stops at the unheld column's face (16.0 - half width 0.3), x {}",
+            session.player.position[0]
+        );
+        assert!(
+            session.player.grounded,
+            "walking into the column must not lift the player off the floor, y {}",
+            session.player.position[1]
+        );
+    }
+
+    /// The observation names the local prediction and the tick path: a gate that reads only the
+    /// reported position cannot tell "the client never adopted the authoritative position" from
+    /// "the server keeps snapping it back", and a physics step that never runs leaves
+    /// `tick_detail_ms[5]` at zero while the client keeps ticking
+    /// (CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK).
     #[test]
     fn observation_reports_the_local_prediction_and_the_tick_path() {
         let mut session = crate::session::mining_start_tests::session();
@@ -2270,28 +2384,44 @@ mod destruction_tests {
         session.revision += 1;
         assert!(session.refresh_scene().unwrap());
 
-        // An incomplete neighbouring fluid/collision scan still blocks motion;
-        // unknown neighbours must not be replaced with air and invent a current.
+        // A neighbour the client has not received is a solid cube, exactly as the server's own
+        // sampler resolves it (`BlockMaterial::Solid` → `FULL_BLOCK`, a floor as well as a wall),
+        // so the step is predicted and stopped by that cell instead of the whole tick being
+        // refused; an unknown neighbour is still never replaced with air, so it invents no current.
+        // Survival: spectator returns before the collision solve (`game_mode == 3`), which would
+        // pass this leg without any collision at all.
+        with_block_registry(&mut session);
+        session.player.set_mode(0).unwrap();
         session
             .player
-            .correct([1007.9, 6., 1000.5], [0.1, 0., 0.], 0., 0., 0)
+            .correct([1007.4, 6., 1000.5], [0.1, 0., 0.], 0., 0., 0)
             .unwrap();
-        tick(&mut session);
-        assert_eq!(session.player.position, [1007.9, 6., 1000.5]);
-        assert_eq!(session.player.velocity, [0.; 3]);
+        for _ in 0..10 {
+            tick(&mut session);
+        }
         assert!(
-            session
-                .player
-                .movement_blocked
-                .as_ref()
-                .unwrap()
-                .contains("unloaded")
+            session.player.position[0] > 1007.4,
+            "the step toward the unheld column is predicted, not refused, x {}",
+            session.player.position[0]
+        );
+        assert!(
+            (session.player.position[0] - 1007.7).abs() < 0.01,
+            "the unheld cell is solid: the body stops one half width from its face at 1008.0, x {}",
+            session.player.position[0]
+        );
+        assert!(
+            session.player.movement_blocked.is_none(),
+            "an unheld cell is not a reason to abandon the prediction"
         );
         let chunk = session.world.chunk([62, 62]).unwrap().clone();
         session.world.insert([63, 62], chunk).unwrap();
         session.player.velocity = [0.1, 0., 0.];
         tick(&mut session);
-        assert!(session.player.position[0] > 1007.9);
+        assert!(
+            session.player.position[0] > 1007.7,
+            "with the column received the same step continues, x {}",
+            session.player.position[0]
+        );
         assert!(session.player.movement_blocked.is_none());
         assert!(session.player.eye_in_water);
     }
