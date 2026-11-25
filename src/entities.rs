@@ -28,7 +28,7 @@ mod prediction;
 mod presentation;
 
 /// The entity pass's per-material/per-layer index summary, for `session::observation`.
-pub(crate) use presentation::summarize_layers;
+pub(crate) use presentation::{material_totals, summarize_layers};
 mod preview;
 mod profiles;
 mod render_blocks;

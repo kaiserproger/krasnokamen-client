@@ -50,6 +50,24 @@ pub struct LayerGeometry {
     pub max: [f32; 3],
 }
 
+/// The cheap half of the summary: how many indices each material gained after `bases`. Extraction
+/// runs this every dynamic frame; the per-layer bounds are only built when a frame is captured.
+pub(crate) fn material_totals(
+    geometry: &DynamicGeometry,
+    bases: &[usize; EntityMaterial::COUNT],
+) -> BTreeMap<EntityMaterial, usize> {
+    let mut totals = BTreeMap::new();
+    for material in EntityMaterial::ALL {
+        let count = geometry.indices[material as usize]
+            .len()
+            .saturating_sub(bases[material as usize]);
+        if count > 0 {
+            totals.insert(material, count);
+        }
+    }
+    totals
+}
+
 /// Per-material index counts and per-layer summaries of the indices appended after `bases` - the
 /// entity pass only, so the cloud layer that shares `scene.dynamic` cannot enter the numbers. The
 /// block-entity pass appends later and is not included. Keyed by the material enum and the texture
@@ -59,14 +77,10 @@ pub(crate) fn summarize_layers(
     geometry: &DynamicGeometry,
     bases: &[usize; EntityMaterial::COUNT],
 ) -> (BTreeMap<EntityMaterial, usize>, Vec<LayerGeometry>) {
-    let mut by_material = BTreeMap::new();
+    let by_material = material_totals(geometry, bases);
     let mut layers: BTreeMap<(EntityMaterial, u32), LayerGeometry> = BTreeMap::new();
     for material in EntityMaterial::ALL {
         let slot = &geometry.indices[material as usize][bases[material as usize]..];
-        if slot.is_empty() {
-            continue;
-        }
-        by_material.insert(material, slot.len());
         for &index in slot {
             let Some(vertex) = geometry.vertices.get(index as usize) else {
                 continue;
@@ -118,7 +132,12 @@ pub struct PresentationStats {
     /// Entity-pass indices per material and per material/texture-layer slice (the block-entity pass
     /// and the cloud layer are not included; see `summarize_layers`).
     pub entity_indices_by_material: BTreeMap<EntityMaterial, usize>,
+    /// Built only when a frame is captured (`capture::presentation_metadata`); extraction stores
+    /// `entity_material_bases` instead, so no per-frame bounds or key work happens on render.
     pub entity_layer_geometry: Vec<LayerGeometry>,
+    /// Where the entity pass began in each material's index list this frame.
+    #[serde(skip)]
+    pub(crate) entity_material_bases: Option<[usize; EntityMaterial::COUNT]>,
     pub lighting_pending: usize,
     pub profile_textures_pending: usize,
     /// Entities drawn by the GPU crowd renderer instead of dynamic geometry.

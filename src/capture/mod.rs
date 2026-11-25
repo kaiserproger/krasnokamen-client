@@ -117,10 +117,16 @@ fn accumulate(rgba: &[u8], width: usize, height: usize, sum: &mut [u32]) {
 }
 
 fn presentation_metadata(scene: &crate::api::Scene, entity_extract_ms: f64) -> serde_json::Value {
+    let mut presented = scene.entity_presentation.clone();
+    if let Some(bases) = presented.entity_material_bases {
+        // Capture is the only place the per-layer bounds are computed (review: no per-frame work).
+        presented.entity_layer_geometry =
+            crate::entities::summarize_layers(&scene.dynamic, &bases).1;
+    }
     serde_json::json!({
         "crowd_instances": scene.crowd.instances.len(),
-        "crowd_fallback": scene.entity_presentation.crowd_fallback,
-        "entity_extraction": scene.entity_presentation,
+        "crowd_fallback": presented.crowd_fallback,
+        "entity_extraction": presented,
         "cpu_entity_extract_ms": entity_extract_ms,
     })
 }
