@@ -335,6 +335,12 @@ impl Renderer {
         // Dynamic categories share material draws, but their extraction ranges
         // are disjoint and every dynamic index is submitted once.
         self.stats.entity_geometry_indices = scene.entity_presentation.entity_indices as u64;
+        self.stats.entity_layer_indices = scene
+            .entity_presentation
+            .entity_layer_geometry
+            .iter()
+            .map(|(key, layer)| (key.clone(), layer.indices as u64))
+            .collect();
         self.stats.block_entity_geometry_indices =
             scene.entity_presentation.block_entity_indices as u64;
         self.stats.other_dynamic_indices = scene.dynamic.indices.iter().map(Vec::len).sum::<usize>()

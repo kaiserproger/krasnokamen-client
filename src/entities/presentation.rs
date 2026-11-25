@@ -35,6 +35,75 @@ pub(crate) enum RootStyle {
     Cushion,
     SulfurCube,
 }
+/// Deterministic summary of one `material#texture_layer` slice of the entity pass.
+///
+/// A scene can assert a layer's presence and shape from this instead of pixels: `indices`/`quads`
+/// are counts, `min`/`max` the slice's bounding box in blocks, and `hash` an FNV-1a over the
+/// vertices' positions quantised to 1e-4 (so the same geometry always hashes the same, while any
+/// moved vertex changes it). Positions, not colours, so a tint cannot hide a shape change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct LayerGeometry {
+    pub indices: usize,
+    pub quads: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub hash: u64,
+}
+
+fn layer_hash(hash: &mut u64, position: [f32; 3]) {
+    for axis in position {
+        let quantised = (axis * 10_000.).round() as i32;
+        for byte in quantised.to_le_bytes() {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+}
+
+/// Per-material index counts and per-`material#texture_layer` summaries of the indices appended
+/// after `bases` — the entity pass only, so the cloud layer that shares `scene.dynamic` cannot
+/// enter the numbers. The block-entity pass appends later and is not included.
+pub(crate) fn summarize_layers(
+    geometry: &DynamicGeometry,
+    bases: &[usize; EntityMaterial::COUNT],
+) -> (BTreeMap<EntityMaterial, usize>, BTreeMap<String, LayerGeometry>) {
+    let mut by_material = BTreeMap::new();
+    let mut layers: BTreeMap<String, LayerGeometry> = BTreeMap::new();
+    for material in EntityMaterial::ALL {
+        let slot = &geometry.indices[material as usize][bases[material as usize]..];
+        if slot.is_empty() {
+            continue;
+        }
+        by_material.insert(material, slot.len());
+        for &index in slot {
+            let Some(vertex) = geometry.vertices.get(index as usize) else {
+                continue;
+            };
+            let key = format!("{material:?}#{}", vertex.texture_layer);
+            let entry = layers.entry(key).or_insert_with(|| LayerGeometry {
+                min: [f32::INFINITY; 3],
+                max: [f32::NEG_INFINITY; 3],
+                ..LayerGeometry::default()
+            });
+            entry.indices += 1;
+            for axis in 0..3 {
+                entry.min[axis] = entry.min[axis].min(vertex.position[axis]);
+                entry.max[axis] = entry.max[axis].max(vertex.position[axis]);
+            }
+            layer_hash(&mut entry.hash, vertex.position);
+        }
+    }
+    for entry in layers.values_mut() {
+        entry.quads = entry.indices / 6;
+        // Round the bounds so a JSON receipt does not carry float noise.
+        for axis in 0..3 {
+            entry.min[axis] = (entry.min[axis] * 1_000.).round() / 1_000.;
+            entry.max[axis] = (entry.max[axis] * 1_000.).round() / 1_000.;
+        }
+    }
+    (by_material, layers)
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PresentationStats {
     pub state_revision: String,
@@ -47,6 +116,10 @@ pub struct PresentationStats {
     /// Disjoint extraction contributions; materials share GPU draw calls.
     pub entity_indices: usize,
     pub block_entity_indices: usize,
+    /// Entity-pass indices per material and per `material#texture_layer` (the block-entity pass and
+    /// the cloud layer are not included; see `summarize_layers`).
+    pub entity_indices_by_material: BTreeMap<EntityMaterial, usize>,
+    pub entity_layer_geometry: BTreeMap<String, LayerGeometry>,
     pub lighting_pending: usize,
     pub profile_textures_pending: usize,
     /// Entities drawn by the GPU crowd renderer instead of dynamic geometry.
@@ -3527,6 +3600,52 @@ pub(super) fn pot_side_texture(decorations: Option<&Value>, side: &str) -> Strin
 mod tests {
     use super::super::animation_tests::fixture;
     use super::*;
+
+    #[test]
+    fn layer_summary_counts_per_material_layer_and_tracks_positions() {
+        use crate::api::{DynamicGeometry, EntityMaterial, Vertex};
+        let vertex = |position: [f32; 3], layer: u32| Vertex {
+            position,
+            color: [1.; 3],
+            uv: [0.; 2],
+            overlay_uv: [0.; 2],
+            overlay_tint: [1.; 3],
+            alpha: 1.,
+            texture_layer: layer,
+            light: [15.; 2],
+            normal: [0.; 3],
+        };
+        let mut geometry = DynamicGeometry::default();
+        for x in 0..4 {
+            geometry.vertices.push(vertex([x as f32, 0., 0.], 42));
+        }
+        for x in 0..4 {
+            geometry.vertices.push(vertex([x as f32, 1., 0.], 7));
+        }
+        geometry.indices[EntityMaterial::EntityFire as usize].extend([0, 1, 2, 0, 2, 3]);
+        geometry.indices[EntityMaterial::Leash as usize].extend([4, 5, 6, 4, 6, 7]);
+        let bases = [0; EntityMaterial::COUNT];
+        let (by_material, layers) = summarize_layers(&geometry, &bases);
+        assert_eq!(by_material.values().sum::<usize>(), 12, "the per-material counts sum to the pass");
+        assert_eq!(by_material[&EntityMaterial::EntityFire], 6);
+        assert_eq!(by_material[&EntityMaterial::Leash], 6);
+        let fire = layers["EntityFire#42"];
+        assert_eq!((fire.indices, fire.quads), (6, 1));
+        assert_eq!((fire.min, fire.max), ([0., 0., 0.], [3., 0., 0.]));
+        // A moved vertex changes the signature but not the count.
+        let before = fire.hash;
+        geometry.vertices[2].position[1] = 0.5;
+        let (_, moved) = summarize_layers(&geometry, &bases);
+        assert_eq!(moved["EntityFire#42"].indices, fire.indices);
+        assert_ne!(moved["EntityFire#42"].hash, before, "a moved vertex must change the hash");
+        // The baseline excludes what was appended before the pass (the shared cloud layer).
+        let mut shifted = [0; EntityMaterial::COUNT];
+        shifted[EntityMaterial::EntityFire as usize] = 6;
+        let (by_material, layers) = summarize_layers(&geometry, &shifted);
+        assert!(!by_material.contains_key(&EntityMaterial::EntityFire));
+        assert!(!layers.contains_key("EntityFire#42"));
+        assert_eq!(by_material[&EntityMaterial::Leash], 6);
+    }
 
     #[test]
     fn wolf_tame_material_precedes_unexpired_anger() {

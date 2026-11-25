@@ -26,6 +26,9 @@ mod nameplates;
 mod physical;
 mod prediction;
 mod presentation;
+
+/// The entity pass's per-material/per-layer index summary, for `session::observation`.
+pub(crate) use presentation::summarize_layers;
 mod preview;
 mod profiles;
 mod render_blocks;

@@ -329,6 +329,8 @@ struct FrameStats {
     draw_calls: u64,
     submitted_indices: u64,
     entity_submitted_indices: u64,
+    /// This frame's entity-pass indices per `material#texture_layer` (clouds and block entities excluded).
+    entity_layer_indices: std::collections::BTreeMap<String, u64>,
     // Per-pass submission breakdown for this frame's `encode_scene`.
     // MDI honesty: `*_api_calls` counts wgpu draw invocations (one
     // `multi_draw_indexed_indirect` per non-empty terrain material);

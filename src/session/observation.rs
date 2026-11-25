@@ -987,6 +987,10 @@ impl Session {
                     .as_ref()
                     .ok_or("entity tint terrain unavailable")?;
                 let tint_source = |tint, position| terrain.sample_tint(world, tint, position);
+                // The entity pass appends into the same `scene.dynamic` as the clouds, so its own
+                // index counts are the delta per material from here to the end of the shadows.
+                let entity_material_bases: [usize; crate::api::EntityMaterial::COUNT] =
+                    std::array::from_fn(|material| self.scene.dynamic.indices[material].len());
                 self.scene.entity_presentation = self.entities.append_geometry(
                     crate::entities::EntityRenderFrame {
                         content,
@@ -1038,6 +1042,12 @@ impl Session {
                     .map(Vec::len)
                     .sum::<usize>();
                 self.scene.entity_presentation.entity_indices = entity_indices;
+                let (by_material, layers) = crate::entities::summarize_layers(
+                    &self.scene.dynamic,
+                    &entity_material_bases,
+                );
+                self.scene.entity_presentation.entity_indices_by_material = by_material;
+                self.scene.entity_presentation.entity_layer_geometry = layers;
                 let blocks = self.entities.append_static_block_geometry(
                     crate::entities::StaticBlockSceneFrame {
                         content,
