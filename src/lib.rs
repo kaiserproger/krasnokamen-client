@@ -860,16 +860,6 @@ impl App {
                                     value["movement_blocked"] =
                                         shared.data["movement_blocked"].clone();
                                 }
-                                // Server reconciliation of local prediction: a player whose
-                                // movement is rejected is pinned at the server position while its
-                                // own prediction moves, and only these values show it.
-                                if value.get("corrections").is_none() {
-                                    value["corrections"] = shared.data["corrections"].clone();
-                                    value["last_correction_distance"] =
-                                        shared.data["last_correction_distance"].clone();
-                                    value["local_position"] =
-                                        shared.data["player"]["position"].clone();
-                                }
                             }
                             let _ = request.reply.send(Ok(value));
                         }
