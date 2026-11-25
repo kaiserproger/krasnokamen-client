@@ -117,10 +117,12 @@ fn accumulate(rgba: &[u8], width: usize, height: usize, sum: &mut [u32]) {
 }
 
 fn presentation_metadata(scene: &crate::api::Scene, entity_extract_ms: f64) -> serde_json::Value {
+    // Capture is the only place the summary is computed (review: no per-frame allocation).
+    let presented = scene.entity_presentation.summarized(&scene.dynamic);
     serde_json::json!({
         "crowd_instances": scene.crowd.instances.len(),
-        "crowd_fallback": scene.entity_presentation.crowd_fallback,
-        "entity_extraction": scene.entity_presentation,
+        "crowd_fallback": presented.crowd_fallback,
+        "entity_extraction": presented,
         "cpu_entity_extract_ms": entity_extract_ms,
     })
 }

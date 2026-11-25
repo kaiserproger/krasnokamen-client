@@ -144,7 +144,7 @@ pub struct MeshGeometry {
 }
 
 // Entity RenderTypes are not terrain's three chunk layers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[repr(usize)]
 pub enum EntityMaterial {
     ArmorCutoutNoCull,

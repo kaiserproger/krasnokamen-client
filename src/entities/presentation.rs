@@ -35,6 +35,94 @@ pub(crate) enum RootStyle {
     Cushion,
     SulfurCube,
 }
+/// Deterministic summary of one material/texture-layer slice of the entity pass.
+///
+/// A scene can assert a layer's presence and shape from this instead of pixels: `indices`/`quads`
+/// are counts and `min`/`max` the slice's bounding box in blocks. Positions only, so a tint cannot
+/// hide a shape change. Captured on request, not per rendered frame (see the caller).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct LayerGeometry {
+    pub material: EntityMaterial,
+    pub layer: u32,
+    pub indices: usize,
+    pub quads: usize,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// The cheap half of the summary: how many indices each material gained in `[base, end)`. It is
+/// only called from `summarize_layers`, i.e. once per CAPTURED frame (the review's hot-path fix).
+pub(crate) fn material_totals(
+    geometry: &DynamicGeometry,
+    bases: &[usize; EntityMaterial::COUNT],
+    ends: &[usize; EntityMaterial::COUNT],
+) -> BTreeMap<EntityMaterial, usize> {
+    let mut totals = BTreeMap::new();
+    for material in EntityMaterial::ALL {
+        let count = ends[material as usize]
+            .max(bases[material as usize])
+            .saturating_sub(bases[material as usize])
+            .min(geometry.indices[material as usize].len());
+        if count > 0 {
+            totals.insert(material, count);
+        }
+    }
+    totals
+}
+
+/// Per-material index counts and per-layer summaries of the indices appended after `bases` - the
+/// entity pass only, so the cloud layer that shares `scene.dynamic` cannot enter the numbers. The
+/// block-entity pass appends later and is not included. Keyed by the material enum and the texture
+/// layer, never by a formatted string: the per-index loop runs on capture, and a `format!` there
+/// was the hot-path cost the review found.
+pub(crate) fn summarize_layers(
+    geometry: &DynamicGeometry,
+    bases: &[usize; EntityMaterial::COUNT],
+    ends: &[usize; EntityMaterial::COUNT],
+) -> (BTreeMap<EntityMaterial, usize>, Vec<LayerGeometry>) {
+    let by_material = material_totals(geometry, bases, ends);
+    let mut layers: BTreeMap<(EntityMaterial, u32), LayerGeometry> = BTreeMap::new();
+    for material in EntityMaterial::ALL {
+        // `[base, end)` is the entity pass alone: block entities, the outline and nameplates are
+        // appended to the same `scene.dynamic` after the shadow geometry and must not enter.
+        let slot = &geometry.indices[material as usize]
+            [bases[material as usize]..ends[material as usize].max(bases[material as usize])];
+        for &index in slot {
+            let Some(vertex) = geometry.vertices.get(index as usize) else {
+                continue;
+            };
+            let entry = layers
+                .entry((material, vertex.texture_layer))
+                .or_insert(LayerGeometry {
+                    material,
+                    layer: vertex.texture_layer,
+                    indices: 0,
+                    quads: 0,
+                    min: [f32::INFINITY; 3],
+                    max: [f32::NEG_INFINITY; 3],
+                });
+            entry.indices += 1;
+            for axis in 0..3 {
+                entry.min[axis] = entry.min[axis].min(vertex.position[axis]);
+                entry.max[axis] = entry.max[axis].max(vertex.position[axis]);
+            }
+        }
+    }
+    let layers = layers
+        .into_values()
+        .map(|mut entry| {
+            entry.quads = entry.indices / 6;
+            // Round the bounds so a JSON receipt does not carry float noise.
+            for axis in 0..3 {
+                entry.min[axis] = (entry.min[axis] * 1_000.).round() / 1_000.;
+                entry.max[axis] = (entry.max[axis] * 1_000.).round() / 1_000.;
+            }
+            entry
+        })
+        .collect();
+    (by_material, layers)
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct PresentationStats {
     pub state_revision: String,
@@ -47,6 +135,19 @@ pub struct PresentationStats {
     /// Disjoint extraction contributions; materials share GPU draw calls.
     pub entity_indices: usize,
     pub block_entity_indices: usize,
+    /// Entity-pass indices per material and per material/texture-layer slice (the block-entity pass
+    /// and the cloud layer are not included; see `summarize_layers`).
+    pub entity_indices_by_material: BTreeMap<EntityMaterial, usize>,
+    /// Built only when a frame is captured (`capture::presentation_metadata`); extraction stores
+    /// `entity_material_bases` instead, so no per-frame bounds or key work happens on render.
+    pub entity_layer_geometry: Vec<LayerGeometry>,
+    /// Where the entity pass began in each material's index list this frame.
+    #[serde(skip)]
+    pub(crate) entity_material_bases: Option<[usize; EntityMaterial::COUNT]>,
+    /// Where it ended (the frames' own indices plus the per-entity shadow quads). Block entities,
+    /// the outline and nameplates append after this and must not enter the summary.
+    #[serde(skip)]
+    pub(crate) entity_material_ends: Option<[usize; EntityMaterial::COUNT]>,
     pub lighting_pending: usize,
     pub profile_textures_pending: usize,
     /// Entities drawn by the GPU crowd renderer instead of dynamic geometry.
@@ -61,6 +162,25 @@ pub struct PresentationStats {
     /// (a waiting entity only interpolates; see `tick_presentation`).
     pub ticked: u64,
     pub waited: u64,
+}
+
+impl PresentationStats {
+    /// The stats a frame report carries: extraction stores only `entity_material_bases`, so the
+    /// per-material totals and the per-layer bounds are built HERE, once, for a frame that is
+    /// actually captured (`capture::presentation_metadata` and the automation capture in
+    /// `render.rs`), never on a rendered frame.
+    pub(crate) fn summarized(&self, geometry: &DynamicGeometry) -> Self {
+        let mut presented = self.clone();
+        if let (Some(bases), Some(ends)) = (
+            presented.entity_material_bases,
+            presented.entity_material_ends,
+        ) {
+            let (totals, layers) = summarize_layers(geometry, &bases, &ends);
+            presented.entity_indices_by_material = totals;
+            presented.entity_layer_geometry = layers;
+        }
+        presented
+    }
 }
 pub(super) fn value<'a>(models: &Models, e: &'a Entity, name: &str) -> Option<&'a Metadata> {
     models
@@ -655,16 +775,21 @@ fn append_experience_orb(
 
 /// Shared post-draw layer: special renderers and ordinary rigs obey the same fire flag.
 ///
-/// Vanilla `FlameFeatureRenderer.prepare` scales the pose by `bbWidth * 1.4` and stacks
-/// 1.4-unit quads from `yTop = bbHeight / scale` down to the feet, stepping 0.45 per band
-/// with the half width shrinking by 0.9, the z offset starting at `0.3 - (int)yTop * 0.02`
-/// and stepping by -0.03, and the sprite alternating every two bands.
+/// Vanilla `FlameFeatureRenderer.renderFlame` scales the pose by `bbWidth * 1.4` and stacks
+/// 1.4-unit quads from `yTop = bbHeight / scale` down to the feet, stepping 0.45 per band with the
+/// half width shrinking by 0.9, the z offset starting at `0.3 - (int)yTop * 0.02` and stepping
+/// -0.03. Two details come from the caller and the loop: `EntityRenderDispatcher.submit` passes
+/// `Mth.rotationAroundAxis(Mth.Y_AXIS, camera.orientation, ...)`, so the bands billboard with the
+/// CAMERA's yaw, not the entity's; and the sprite is `textures[band % 2]` (alternating every
+/// band), with the sprite's u mirrored on the first pair of bands and every other pair after that
+/// (`if ((band / 2) % 2 == 0) swap(u0, u1)`).
 fn append_entity_fire(
     entity: &Entity,
     models: &Models,
     content: &Content,
     origin: [f64; 3],
     transform: super::Transform,
+    camera_yaw: f32,
     out: &mut DynamicGeometry,
 ) -> Result<()> {
     let flags = int_at(entity, models.ids(entity).shared_flags).unwrap_or(0);
@@ -674,8 +799,8 @@ fn append_entity_fire(
     let (dimensions, scale) = models.dimensions(entity)?;
     let position = transform.position;
     let center = Vec3::from_array(std::array::from_fn(|i| (position[i] - origin[i]) as f32));
-    // Vanilla rotates the bands with the entity state, not towards the camera.
-    let rotation = Mat4::from_rotation_y((180. - transform.yaw).to_radians());
+    // Vanilla billboards the bands with the camera's yaw about the Y axis.
+    let rotation = Mat4::from_rotation_y((180. - camera_yaw).to_radians());
     let unit = dimensions.width * scale * 1.4;
     let textures = [
         texture(content, "block/fire_0")?,
@@ -687,8 +812,14 @@ fn append_entity_fire(
     let mut z = 0.3 - (y_top as i32) as f32 * 0.02;
     let mut band = 0;
     while y_top > 0. {
-        let tex = textures[(band / 2) % 2];
+        let tex = textures[band % 2];
         let [u0, v0, u1, v1] = tex.uv;
+        // Vanilla mirrors the sprite's u on the first pair of bands and every other pair after it.
+        let (left, right) = if (band / 2) % 2 == 0 {
+            (u0, u1)
+        } else {
+            (u1, u0)
+        };
         let positions = [
             Vec3::new(-half, -y_bottom, z),
             Vec3::new(half, -y_bottom, z),
@@ -698,7 +829,7 @@ fn append_entity_fire(
         .map(|p| (center + rotation.transform_vector3(p * unit)).to_array());
         emit(
             positions,
-            [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
+            [[left, v1], [right, v1], [right, v0], [left, v0]],
             [1.; 3],
             tex.layer,
             EntityMaterial::EntityFire,
@@ -815,7 +946,15 @@ pub fn append(
                 out,
             ) {
                 Ok(true) => {
-                    append_entity_fire(entity, &models, content, origin, transform, out)?;
+                    append_entity_fire(
+                        entity,
+                        &models,
+                        content,
+                        origin,
+                        transform,
+                        camera_rotation[0],
+                        out,
+                    )?;
                     stats.animated += 1;
                     stats.submitted += 1;
                     store.slots[slot].submitted_revision = Some(store.revision);
@@ -890,6 +1029,7 @@ pub fn append(
                         content,
                         origin,
                         transform,
+                        camera_rotation[0],
                         out,
                     )?;
                 }
@@ -986,6 +1126,7 @@ pub fn append(
                         content,
                         origin,
                         transform,
+                        camera_rotation[0],
                         out,
                     )?;
                     stats.crowd += 1;
@@ -1032,7 +1173,15 @@ pub fn append(
             &mut stats,
         )?;
         if entity.binding.as_ref().is_some_and(Result::is_ok) {
-            append_entity_fire(entity, &models, content, origin, transform, out)?;
+            append_entity_fire(
+                entity,
+                &models,
+                content,
+                origin,
+                transform,
+                camera_rotation[0],
+                out,
+            )?;
         }
         if out.vertices.len() > start {
             stats.submitted += 1;
@@ -1975,6 +2124,7 @@ fn procedural_part(
     models: &Models,
     age: f32,
     moving: f32,
+    walk_pos: f32,
     rotation: &mut Vec3,
     pivot: &mut Vec3,
 ) {
@@ -2052,6 +2202,22 @@ fn procedural_part(
                         0.32
                     };
             }
+        }
+        // 26.3 `AllayModel.setupAnim` (javap on the local client jar): with `speed` the walk
+        // animation speed, `k = min(speed / 0.3, 1)` and
+        // `flap = cos(ageInTicks * 20 deg + walkAnimationPos) * PI * 0.15 + speed`, BOTH wings tilt
+        // `25 deg * (1 - k)` about x and the right wing sits at `-45 deg + flap` about y, the left
+        // wing mirrored (`+45 deg - flap`). Leaving them flat is the layer dump's REST pose, not
+        // the pose the game shows. The body pitch, the root bob and the arm/holding animation of
+        // the same method are not ported (they do not move the wings).
+        "minecraft:allay" if matches!(name, "left_wing" | "right_wing") => {
+            let speed = moving;
+            let k = (speed / 0.3).min(1.);
+            let flap =
+                (age * 20_f32.to_radians() + walk_pos).cos() * std::f32::consts::PI * 0.15 + speed;
+            let mirror = if name == "right_wing" { -1. } else { 1. };
+            rotation.x = 25_f32.to_radians() * (1. - k);
+            rotation.y = mirror * (std::f32::consts::FRAC_PI_4 - flap);
         }
         "minecraft:dolphin" if moving > 1e-4 || e.velocity.iter().any(|v| v.abs() > 1e-4) => {
             match name {
@@ -2500,7 +2666,16 @@ pub(super) fn evaluate_posed_rig(
                 rotation = Vec3::from_array(*r) * std::f32::consts::PI / 180.;
             }
         }
-        procedural_part(bone, e, models, age, amplitude, &mut rotation, &mut pivot);
+        procedural_part(
+            bone,
+            e,
+            models,
+            age,
+            amplitude,
+            pose.phase,
+            &mut rotation,
+            &mut pivot,
+        );
         if let Some(state) = living {
             state.apply_part(
                 models,
@@ -3529,6 +3704,108 @@ mod tests {
     use super::*;
 
     #[test]
+    fn layer_summary_counts_per_material_layer_and_tracks_positions() {
+        use crate::api::{DynamicGeometry, EntityMaterial, Vertex};
+        let vertex = |position: [f32; 3], layer: u32| Vertex {
+            position,
+            color: [1.; 3],
+            uv: [0.; 2],
+            overlay_uv: [0.; 2],
+            overlay_tint: [1.; 3],
+            alpha: 1.,
+            texture_layer: layer,
+            light: [15.; 2],
+            normal: [0.; 3],
+        };
+        let mut geometry = DynamicGeometry::default();
+        for x in 0..4 {
+            geometry.vertices.push(vertex([x as f32, 0., 0.], 42));
+        }
+        for x in 0..4 {
+            geometry.vertices.push(vertex([x as f32, 1., 0.], 7));
+        }
+        geometry.indices[EntityMaterial::EntityFire as usize].extend([0, 1, 2, 0, 2, 3]);
+        geometry.indices[EntityMaterial::Leash as usize].extend([4, 5, 6, 4, 6, 7]);
+        let bases = [0; EntityMaterial::COUNT];
+        let ends = std::array::from_fn(|material| geometry.indices[material].len());
+        let (by_material, layers) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(
+            by_material.values().sum::<usize>(),
+            12,
+            "the per-material counts sum to the pass"
+        );
+        assert_eq!(by_material[&EntityMaterial::EntityFire], 6);
+        assert_eq!(by_material[&EntityMaterial::Leash], 6);
+        let find = |layers: &Vec<LayerGeometry>, material, layer| {
+            *layers
+                .iter()
+                .find(|entry| entry.material == material && entry.layer == layer)
+                .expect("layer summary")
+        };
+        let fire = find(&layers, EntityMaterial::EntityFire, 42);
+        assert_eq!((fire.indices, fire.quads), (6, 1));
+        assert_eq!((fire.min, fire.max), ([0., 0., 0.], [3., 0., 0.]));
+        // The per-layer counts partition each material's own total (what a scene reads).
+        let fire_total: usize = layers
+            .iter()
+            .filter(|entry| entry.material == EntityMaterial::EntityFire)
+            .map(|entry| entry.indices)
+            .sum();
+        assert_eq!(fire_total, by_material[&EntityMaterial::EntityFire]);
+        // Summarising the same frame twice agrees and leaves the geometry untouched.
+        let before = geometry.clone();
+        let (again_counts, again) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(again, layers, "same frame, same summaries");
+        assert_eq!(again_counts, by_material);
+        assert_eq!(geometry.vertices.len(), before.vertices.len());
+        for (after, earlier) in geometry.vertices.iter().zip(before.vertices.iter()) {
+            assert_eq!(after.position, earlier.position);
+        }
+        for material in 0..EntityMaterial::COUNT {
+            assert_eq!(geometry.indices[material], before.indices[material]);
+        }
+        // A moved vertex changes the bounds but not the count.
+        geometry.vertices[2].position[1] = 0.5;
+        let (_, moved) = summarize_layers(&geometry, &bases, &ends);
+        let moved_fire = find(&moved, EntityMaterial::EntityFire, 42);
+        assert_eq!(moved_fire.indices, fire.indices);
+        assert_ne!(
+            moved_fire.max, fire.max,
+            "a moved vertex must move the bounds"
+        );
+        // The baseline excludes what was appended before the pass (the shared cloud layer).
+        let mut shifted = [0; EntityMaterial::COUNT];
+        shifted[EntityMaterial::EntityFire as usize] = 6;
+        let (by_material, layers) = summarize_layers(&geometry, &shifted, &ends);
+        assert!(!by_material.contains_key(&EntityMaterial::EntityFire));
+        assert!(
+            !layers
+                .iter()
+                .any(|entry| entry.material == EntityMaterial::EntityFire)
+        );
+        assert_eq!(by_material[&EntityMaterial::Leash], 6);
+        // The pass ends where extraction said it did: block entities, the outline and nameplates
+        // append to the same geometry afterwards and must not enter the counts or the bounds.
+        let (pass_counts, pass_layers) = summarize_layers(&geometry, &bases, &ends);
+        geometry.indices[EntityMaterial::EntityFire as usize].extend([0, 1, 2, 0, 2, 3]);
+        geometry.vertices.push(vertex([9., 9., 9.], 42));
+        let (late_counts, late_layers) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(
+            late_counts, pass_counts,
+            "a later append must not change the pass"
+        );
+        assert_eq!(
+            late_layers, pass_layers,
+            "a later append must not move the bounds"
+        );
+        assert_eq!(
+            late_counts.values().sum::<usize>(),
+            12,
+            "the summary stays the entity pass"
+        );
+    }
+
+    #[test]
     fn wolf_tame_material_precedes_unexpired_anger() {
         use super::super::resources::Family;
         let (mut models, mut wolf) = fixture();
@@ -3765,6 +4042,21 @@ mod tests {
             layers: None,
             anger: None,
         }));
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
@@ -3851,6 +4143,21 @@ mod tests {
             layers: None,
             anger: None,
         }));
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
@@ -3950,12 +4257,60 @@ mod tests {
                 );
                 half *= 0.9;
             }
-            // Two bands per sprite, as in vanilla.
+            // The sprite alternates every band (`textures[band % 2]`) and its u is mirrored on the
+            // first pair of bands and every other pair after that, as in vanilla.
             for band in 0..quads.len() {
-                let expected = if (band / 2) % 2 == 0 { 42 } else { 43 };
+                let expected = if band % 2 == 0 { 42 } else { 43 };
                 assert_eq!(quads[band][0].texture_layer, expected, "band {band} sprite");
+                let u_left = quads[band][0].uv[0];
+                let u_right = quads[band][1].uv[0];
+                let mirrored = (band / 2) % 2 == 0;
+                assert!(
+                    if mirrored {
+                        u_left < u_right
+                    } else {
+                        u_left > u_right
+                    },
+                    "band {band} mirror: u {u_left}..{u_right}"
+                );
             }
         }
+        // The bands billboard with the CAMERA's yaw: seen from a camera turned 90 degrees the
+        // quad's width lies on z, where the entity's own yaw (180 in the fixture) would leave it
+        // on x. Reverting to `transform.yaw` turns this red.
+        store.slots[0].metadata.insert(0, Metadata::Byte(1));
+        let mut geometry = DynamicGeometry::default();
+        append(
+            &mut store,
+            crate::entities::EntityRenderFrame {
+                maps: crate::ui::MapRenderFixture::empty().view(),
+                tint_source: &|_, _| Ok([1.; 3]),
+                content: &content,
+                origin: [0.; 3],
+                camera: [0.; 3],
+                camera_rotation: [90., 0.],
+                radius: 32.,
+                tick: 0,
+                partial: 0.,
+                game_time: 0,
+                clock_environment: None,
+                light: &|_| Ok(Some([15., 0.])),
+                bed_direction: &|_| None,
+            },
+            &mut geometry,
+        )
+        .unwrap();
+        let turned = geometry
+            .vertices
+            .chunks(4)
+            .find(|quad| quad[0].texture_layer == 42 || quad[0].texture_layer == 43)
+            .expect("a turning camera still draws the first band");
+        let span = |axis: usize| {
+            let values = turned.iter().map(|v| v.position[axis]);
+            values.clone().fold(f32::MIN, f32::max) - values.fold(f32::MAX, f32::min)
+        };
+        assert!(span(0) < 0.001, "camera yaw 90 puts the width on z, not x");
+        assert!((span(2) - 2. * 0.5 * unit).abs() < 0.001, "band width on z");
     }
 
     #[test]
@@ -4149,6 +4504,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn allay_wings_take_the_vanilla_setup_anim_pose() {
+        // 26.3 `AllayModel.setupAnim` (javap): both wings 25 deg about x times (1 - k), the right
+        // wing -45 deg + flap about y and the left mirrored, with
+        // flap = cos(ageInTicks * 20 deg + walkAnimationPos) * PI * 0.15 + walk animation speed and
+        // k = min(speed / 0.3, 1). A flat wing (the layer dump's rest pose) is the pre-fix state.
+        let (models, mut entity) = fixture();
+        entity.type_name = "minecraft:allay".into();
+        let bone = |name: &str| resources::Bone {
+            parent: None,
+            pivot: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE,
+            role: BoneRole::Fixed,
+            name: name.into(),
+            quads: Vec::new(),
+            normals: Vec::new(),
+        };
+        let pose = |name: &str, age: f32, moving: f32, walk_pos: f32| {
+            let bone = bone(name);
+            let mut rotation = Vec3::ZERO;
+            let mut pivot = Vec3::ZERO;
+            procedural_part(
+                &bone,
+                &entity,
+                &models,
+                age,
+                moving,
+                walk_pos,
+                &mut rotation,
+                &mut pivot,
+            );
+            rotation
+        };
+        let flap = std::f32::consts::PI * 0.15;
+        let right = pose("right_wing", 0., 0., 0.);
+        assert!(
+            (right.x - 25_f32.to_radians()).abs() < 1e-5,
+            "idle x tilt is 25 deg, got {}",
+            right.x
+        );
+        assert!(
+            (right.y - (-std::f32::consts::FRAC_PI_4 + flap)).abs() < 1e-5,
+            "idle right wing is -45 deg + flap, got {}",
+            right.y
+        );
+        let left = pose("left_wing", 0., 0., 0.);
+        assert!(
+            (left.y - (std::f32::consts::FRAC_PI_4 - flap)).abs() < 1e-5,
+            "idle left wing is +45 deg - flap, got {}",
+            left.y
+        );
+        // The flap is a cosine of ageInTicks * 20 degrees plus the walk position: a quarter of that
+        // period later the term is zero and the wings sit at exactly -+45 degrees.
+        let quarter = pose("right_wing", 0., 0., std::f32::consts::FRAC_PI_2);
+        assert!(
+            (quarter.y + std::f32::consts::FRAC_PI_4).abs() < 1e-5,
+            "flap 0 leaves -45 deg, got {}",
+            quarter.y
+        );
+        // A walking allay (speed 0.3 and up) drops the x tilt entirely.
+        let walking = pose("right_wing", 0., 0.3, 0.);
+        assert!(walking.x.abs() < 1e-6, "walking wings carry no x tilt");
+        let fast = pose("right_wing", 0., 1., 0.);
+        assert!(fast.x.abs() < 1e-6, "speed above 0.3 clamps k to 1");
+        assert!(
+            (fast.y - (-std::f32::consts::FRAC_PI_4 + flap + 1.)).abs() < 1e-5,
+            "the walk speed adds to the flap"
+        );
     }
 
     #[test]
@@ -4643,6 +5069,21 @@ mod tests {
             .schemas
             .insert("minecraft:experience_orb".into(), schema);
         entity.type_name = "minecraft:experience_orb".into();
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
