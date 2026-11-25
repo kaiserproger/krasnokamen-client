@@ -169,7 +169,7 @@ impl Session {
             // prediction waits for terrain and the player never steps or grounds.
             // A spectator or flying player never grounds and ignores walking input, so a
             // "player is not standing" gate must show the mode before it blames terrain.
-            "abilities_flying":player.abilities.flying,"terrain_waits":player.terrain_waits,
+            "abilities_flying":player.abilities.flying,"terrain_waits":player.terrain_waits,"predict_ticks":player.predict_ticks,
             "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
             "below_block_loaded":self.world.block([player.position[0].floor() as i32,
                 (player.position[1]-0.5000001).floor() as i32,
@@ -1893,7 +1893,8 @@ mod destruction_tests {
             "pose_known must be reported as a boolean, not inferred from world_ready"
         );
         assert!(
-            observation["player"]["terrain_waits"].is_u64(),
+            observation["player"]["predict_ticks"].is_u64()
+                && observation["player"]["terrain_waits"].is_u64(),
             "the terrain wait counter must be reported, not inferred from a still player"
         );
         assert_eq!(

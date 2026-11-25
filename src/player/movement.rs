@@ -64,6 +64,7 @@ impl Player {
         world_tick: u64,
         out: &mut Vec<PacketCommand>,
     ) -> Result<()> {
+        self.predict_ticks = self.predict_ticks.saturating_add(1);
         let tick_start_position = self.position;
         let spin_start = self.bounds();
         if self.jump_delay > 0 {
