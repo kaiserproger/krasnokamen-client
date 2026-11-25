@@ -167,6 +167,9 @@ impl Session {
             "local_position":player.position,"pose_known":player.pose_known,
             // The two samples `Player::predict` gates on: when either is absent the
             // prediction waits for terrain and the player never steps or grounds.
+            // A spectator or flying player never grounds and ignores walking input, so a
+            // "player is not standing" gate must show the mode before it blames terrain.
+            "abilities_flying":player.abilities.flying,
             "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
             "below_block_loaded":self.world.block([player.position[0].floor() as i32,
                 (player.position[1]-0.5000001).floor() as i32,
@@ -1888,6 +1891,10 @@ mod destruction_tests {
         assert!(
             observation["player"]["pose_known"].is_boolean(),
             "pose_known must be reported as a boolean, not inferred from world_ready"
+        );
+        assert_eq!(
+            observation["player"]["abilities_flying"],
+            json!(session.player.abilities.flying)
         );
         assert!(
             observation["player"]["feet_block_loaded"].is_boolean()
