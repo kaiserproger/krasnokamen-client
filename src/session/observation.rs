@@ -86,6 +86,10 @@ impl Session {
             "spawn_meshes_presented": presented,
         });
         value["inputs"] = json!({"held": self.keys});
+        // The permission level the server granted this player: an operator's `@s` selector resolves
+        // only when the client knows its own level, and a scene can assert the value it received
+        // (COMMAND-SELECTOR-PERMISSION-SYNC). `null` until the join/permission packet arrives.
+        value["command"] = json!({"permission_level": self.player.permission_level});
         value["using"] = self
             .player
             .using_observation(self.client_tick)
@@ -2787,5 +2791,26 @@ mod chat_component_tests {
         );
         assert_eq!(projected["truncated"], json!(true));
         assert!(!projected.to_string().contains("nested"));
+    }
+    /// COMMAND-SELECTOR-PERMISSION-SYNC: the automation surface carries the permission level the
+    /// server granted, so `@s` completion can be asserted instead of inferred; `null` before the
+    /// permission packet arrives (never a made-up 0, which is "not an operator" and would pass).
+    #[test]
+    fn observation_carries_the_received_permission_level() {
+        let mut session = Session::new_mode("command-permission-test".into(), false);
+        assert_eq!(
+            session.minecraft_observation()["command"]["permission_level"],
+            serde_json::Value::Null
+        );
+        session.player.permission_level = Some(2);
+        assert_eq!(
+            session.minecraft_observation()["command"]["permission_level"],
+            serde_json::json!(2)
+        );
+        session.player.permission_level = Some(0);
+        assert_eq!(
+            session.minecraft_observation()["command"]["permission_level"],
+            serde_json::json!(0)
+        );
     }
 }
