@@ -267,7 +267,6 @@ impl Renderer {
             json!(self.crowd.as_ref().map_or(0, |crowd| crowd.uploaded_bytes));
         // Entity/block-entity contributions share material draws.
         target["entity_geometry_indices"] = json!(self.stats.entity_geometry_indices);
-        target["entity_layer_indices"] = json!(self.stats.entity_layer_indices);
         target["block_entity_geometry_indices"] = json!(self.stats.block_entity_geometry_indices);
         target["other_dynamic_indices"] = json!(self.stats.other_dynamic_indices);
         target["entity_extracted"] = json!(self.stats.entity_extracted);

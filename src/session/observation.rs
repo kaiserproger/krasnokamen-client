@@ -1042,10 +1042,8 @@ impl Session {
                     .map(Vec::len)
                     .sum::<usize>();
                 self.scene.entity_presentation.entity_indices = entity_indices;
-                let (by_material, layers) = crate::entities::summarize_layers(
-                    &self.scene.dynamic,
-                    &entity_material_bases,
-                );
+                let (by_material, layers) =
+                    crate::entities::summarize_layers(&self.scene.dynamic, &entity_material_bases);
                 self.scene.entity_presentation.entity_indices_by_material = by_material;
                 self.scene.entity_presentation.entity_layer_geometry = layers;
                 let blocks = self.entities.append_static_block_geometry(
