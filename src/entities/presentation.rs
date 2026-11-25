@@ -4042,21 +4042,6 @@ mod tests {
             layers: None,
             anger: None,
         }));
-        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
-        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
-        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
-        models
-            .schemas
-            .get_mut("minecraft:pig")
-            .unwrap()
-            .dimensions
-            .height = 4.;
-        models
-            .schemas
-            .get_mut("minecraft:pig")
-            .unwrap()
-            .dimensions
-            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
@@ -4274,6 +4259,24 @@ mod tests {
                     "band {band} mirror: u {u_left}..{u_right}"
                 );
             }
+            // Both sprite values and both mirror states must actually occur, or the loop above
+            // proves only the first pair of bands.
+            assert!(
+                quads.len() >= 4,
+                "the fixture must give at least four bands, got {}",
+                quads.len()
+            );
+            assert!(
+                quads.iter().any(|quad| quad[0].texture_layer == 43),
+                "a band must use fire_1"
+            );
+            assert!(
+                quads
+                    .iter()
+                    .enumerate()
+                    .any(|(band, quad)| { (band / 2) % 2 == 1 && quad[0].uv[0] > quad[1].uv[0] }),
+                "an unmirrored band (index >= 2) must exist"
+            );
         }
         // The bands billboard with the CAMERA's yaw: seen from a camera turned 90 degrees the
         // quad's width lies on z, where the entity's own yaw (180 in the fixture) would leave it
@@ -5069,21 +5072,6 @@ mod tests {
             .schemas
             .insert("minecraft:experience_orb".into(), schema);
         entity.type_name = "minecraft:experience_orb".into();
-        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
-        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
-        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
-        models
-            .schemas
-            .get_mut("minecraft:pig")
-            .unwrap()
-            .dimensions
-            .height = 4.;
-        models
-            .schemas
-            .get_mut("minecraft:pig")
-            .unwrap()
-            .dimensions
-            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
