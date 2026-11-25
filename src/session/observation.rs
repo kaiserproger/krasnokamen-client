@@ -490,18 +490,16 @@ impl Session {
                 })
     }
     pub(crate) fn play_world_presentation_ready(&self) -> bool {
-        if !self.player.pose_known || self.dimension.is_none() {
-            return false;
-        }
-        // Vanilla enters play once the level exists and the player is placed; a
-        // refused or not-yet-received chunk — including the camera's own — is a
-        // hole in the world, not a reason to hold the loading screen forever.
-        // Requiring the camera block and its light, or the biome-neighbour
-        // chunks, kept the native client out of play beside a refused chunk
-        // (NATIVE-INPLAY-BLOCKED-BY-MISSING-CHUNK, SP-PREPARING-TERRAIN-STUCK).
-        // Absent columns stay unknown to the lightmap and the environment
-        // blend; both already drop them instead of failing.
-        self.world.chunks().next().is_some()
+        // Vanilla enters play once the level exists and the player is placed; a refused or
+        // not-yet-received chunk — including the camera's own — is a hole in the world, not a
+        // reason to hold the loading screen forever (NATIVE-INPLAY-BLOCKED-BY-MISSING-CHUNK,
+        // SP-PREPARING-TERRAIN-STUCK-SLOW-MACHINE). Requiring the camera block and its light, or
+        // the biome-neighbour chunks, kept the client out of play beside a refused chunk, and
+        // even "one received chunk" kept it out when a restart refused every chunk around the
+        // player. Absent columns stay unknown to the lightmap and the environment blend, and a
+        // terrain section that never arrives leaves its meshes absent rather than blocking
+        // (`terrain::spawn_meshes_ready` tolerates missing sections).
+        self.player.pose_known && self.dimension.is_some()
     }
     fn sync_ui_state(&mut self, world_ready: bool) -> Result<()> {
         let player_dead = self.player.death_message.is_some()
@@ -1831,21 +1829,21 @@ mod destruction_tests {
     use crate::protocol::content::TextureRegion;
     use std::sync::Arc;
 
-    /// Regression (NATIVE-INPLAY-BLOCKED-BY-MISSING-CHUNK, SP-PREPARING-TERRAIN-STUCK):
-    /// the client enters play as soon as the level exists and the player is
-    /// placed. A refused or missing chunk under the camera is a hole in the
-    /// world, as it is for a vanilla client, not a permanent loading screen.
+    /// Regression (NATIVE-INPLAY-BLOCKED-BY-MISSING-CHUNK, SP-PREPARING-TERRAIN-STUCK): the client
+    /// enters play as soon as the level exists and the player is placed. A refused or missing chunk
+    /// under the camera is a hole in the world, as it is for a vanilla client, not a permanent
+    /// loading screen — and neither is a restart that refused every chunk around the player.
     #[test]
     fn a_hole_under_the_camera_does_not_hold_the_play_loading_screen() {
         let mut session = crate::session::mining_start_tests::session();
         assert!(
             !session.play_world_presentation_ready(),
-            "a session without a received chunk is not play-ready"
+            "a session without a known dimension is not play-ready"
         );
         session.dimension = Some("minecraft:overworld".into());
         assert!(
             session.play_world_presentation_ready(),
-            "one received chunk proves the level is live"
+            "a placed player in a live level is play-ready whatever has arrived around it"
         );
         session.player.position = [40.5, 4., 4.5];
         let camera = session.player.eye_position();
@@ -1857,6 +1855,11 @@ mod destruction_tests {
         assert!(
             session.play_world_presentation_ready(),
             "a hole under the camera must not hold loading"
+        );
+        session.player.pose_known = false;
+        assert!(
+            !session.play_world_presentation_ready(),
+            "an unplaced player still holds the loading screen"
         );
     }
 
