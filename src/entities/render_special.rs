@@ -297,6 +297,11 @@ pub(crate) fn append(
     out: &mut DynamicGeometry,
 ) -> Result<Handled> {
     let entity = &store.slots[slot];
+    // CONTROL (D123 MODEL-ENTITY-LEASH): the pre-image guard admitted only the painting and
+    // item-frame kinds (plus tnt/falling_block/lightning, which another row owns), so a leashed
+    // entity fell out here with no rope. The leash clauses and the dispatch are deleted; nothing
+    // is inserted, and `append_leash` stays in world_fx as a kept helper (`dead_code` is allowed
+    // crate-wide).
     if !matches!(
         entity.type_name.as_str(),
         "minecraft:painting"
@@ -305,9 +310,7 @@ pub(crate) fn append(
             | "minecraft:tnt"
             | "minecraft:falling_block"
             | "minecraft:lightning_bolt"
-    ) && entity.leash_value().is_none()
-        && entity.leash_holder_id.is_none()
-    {
+    ) {
         return Ok(Handled::Unhandled);
     }
     let vertex_start = out.vertices.len();
@@ -316,25 +319,6 @@ pub(crate) fn append(
         let entity = &store.slots[slot];
         if entity.type_name == "minecraft:lightning_bolt" {
             return world_fx::append_bolt(entity, origin, transform, out);
-        }
-        if !matches!(
-            entity.type_name.as_str(),
-            "minecraft:painting"
-                | "minecraft:item_frame"
-                | "minecraft:glow_item_frame"
-                | "minecraft:tnt"
-                | "minecraft:falling_block"
-        ) {
-            return world_fx::append_leash(
-                entity,
-                store,
-                models,
-                origin,
-                tick,
-                partial,
-                light_source,
-                out,
-            );
         }
         if store.slots[slot].type_name == "minecraft:painting" {
             return painting::append(
