@@ -2111,6 +2111,7 @@ fn procedural_part(
     models: &Models,
     age: f32,
     moving: f32,
+    walk_pos: f32,
     rotation: &mut Vec3,
     pivot: &mut Vec3,
 ) {
@@ -2188,6 +2189,22 @@ fn procedural_part(
                         0.32
                     };
             }
+        }
+        // 26.3 `AllayModel.setupAnim` (javap on the local client jar): with `speed` the walk
+        // animation speed, `k = min(speed / 0.3, 1)` and
+        // `flap = cos(ageInTicks * 20 deg + walkAnimationPos) * PI * 0.15 + speed`, BOTH wings tilt
+        // `25 deg * (1 - k)` about x and the right wing sits at `-45 deg + flap` about y, the left
+        // wing mirrored (`+45 deg - flap`). Leaving them flat is the layer dump's REST pose, not
+        // the pose the game shows. The body pitch, the root bob and the arm/holding animation of
+        // the same method are not ported (they do not move the wings).
+        "minecraft:allay" if matches!(name, "left_wing" | "right_wing") => {
+            let speed = moving;
+            let k = (speed / 0.3).min(1.);
+            let flap =
+                (age * 20_f32.to_radians() + walk_pos).cos() * std::f32::consts::PI * 0.15 + speed;
+            let mirror = if name == "right_wing" { -1. } else { 1. };
+            rotation.x = 25_f32.to_radians() * (1. - k);
+            rotation.y = mirror * (std::f32::consts::FRAC_PI_4 - flap);
         }
         "minecraft:dolphin" if moving > 1e-4 || e.velocity.iter().any(|v| v.abs() > 1e-4) => {
             match name {
@@ -2636,7 +2653,16 @@ pub(super) fn evaluate_posed_rig(
                 rotation = Vec3::from_array(*r) * std::f32::consts::PI / 180.;
             }
         }
-        procedural_part(bone, e, models, age, amplitude, &mut rotation, &mut pivot);
+        procedural_part(
+            bone,
+            e,
+            models,
+            age,
+            amplitude,
+            pose.phase,
+            &mut rotation,
+            &mut pivot,
+        );
         if let Some(state) = living {
             state.apply_part(
                 models,
@@ -4415,6 +4441,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn allay_wings_take_the_vanilla_setup_anim_pose() {
+        // 26.3 `AllayModel.setupAnim` (javap): both wings 25 deg about x times (1 - k), the right
+        // wing -45 deg + flap about y and the left mirrored, with
+        // flap = cos(ageInTicks * 20 deg + walkAnimationPos) * PI * 0.15 + walk animation speed and
+        // k = min(speed / 0.3, 1). A flat wing (the layer dump's rest pose) is the pre-fix state.
+        let (models, mut entity) = fixture();
+        entity.type_name = "minecraft:allay".into();
+        let bone = |name: &str| resources::Bone {
+            parent: None,
+            pivot: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE,
+            role: BoneRole::Fixed,
+            name: name.into(),
+            quads: Vec::new(),
+            normals: Vec::new(),
+        };
+        let pose = |name: &str, age: f32, moving: f32, walk_pos: f32| {
+            let bone = bone(name);
+            let mut rotation = Vec3::ZERO;
+            let mut pivot = Vec3::ZERO;
+            procedural_part(
+                &bone,
+                &entity,
+                &models,
+                age,
+                moving,
+                walk_pos,
+                &mut rotation,
+                &mut pivot,
+            );
+            rotation
+        };
+        let flap = std::f32::consts::PI * 0.15;
+        let right = pose("right_wing", 0., 0., 0.);
+        assert!(
+            (right.x - 25_f32.to_radians()).abs() < 1e-5,
+            "idle x tilt is 25 deg, got {}",
+            right.x
+        );
+        assert!(
+            (right.y - (-std::f32::consts::FRAC_PI_4 + flap)).abs() < 1e-5,
+            "idle right wing is -45 deg + flap, got {}",
+            right.y
+        );
+        let left = pose("left_wing", 0., 0., 0.);
+        assert!(
+            (left.y - (std::f32::consts::FRAC_PI_4 - flap)).abs() < 1e-5,
+            "idle left wing is +45 deg - flap, got {}",
+            left.y
+        );
+        // The flap is a cosine of ageInTicks * 20 degrees plus the walk position: a quarter of that
+        // period later the term is zero and the wings sit at exactly -+45 degrees.
+        let quarter = pose("right_wing", 0., 0., std::f32::consts::FRAC_PI_2);
+        assert!(
+            (quarter.y + std::f32::consts::FRAC_PI_4).abs() < 1e-5,
+            "flap 0 leaves -45 deg, got {}",
+            quarter.y
+        );
+        // A walking allay (speed 0.3 and up) drops the x tilt entirely.
+        let walking = pose("right_wing", 0., 0.3, 0.);
+        assert!(walking.x.abs() < 1e-6, "walking wings carry no x tilt");
+        let fast = pose("right_wing", 0., 1., 0.);
+        assert!(fast.x.abs() < 1e-6, "speed above 0.3 clamps k to 1");
+        assert!(
+            (fast.y - (-std::f32::consts::FRAC_PI_4 + flap + 1.)).abs() < 1e-5,
+            "the walk speed adds to the flap"
+        );
     }
 
     #[test]
