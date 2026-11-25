@@ -746,16 +746,21 @@ fn append_experience_orb(
 
 /// Shared post-draw layer: special renderers and ordinary rigs obey the same fire flag.
 ///
-/// Vanilla `FlameFeatureRenderer.prepare` scales the pose by `bbWidth * 1.4` and stacks
-/// 1.4-unit quads from `yTop = bbHeight / scale` down to the feet, stepping 0.45 per band
-/// with the half width shrinking by 0.9, the z offset starting at `0.3 - (int)yTop * 0.02`
-/// and stepping by -0.03, and the sprite alternating every two bands.
+/// Vanilla `FlameFeatureRenderer.renderFlame` scales the pose by `bbWidth * 1.4` and stacks
+/// 1.4-unit quads from `yTop = bbHeight / scale` down to the feet, stepping 0.45 per band with the
+/// half width shrinking by 0.9, the z offset starting at `0.3 - (int)yTop * 0.02` and stepping
+/// -0.03. Two details come from the caller and the loop: `EntityRenderDispatcher.submit` passes
+/// `Mth.rotationAroundAxis(Mth.Y_AXIS, camera.orientation, ...)`, so the bands billboard with the
+/// CAMERA's yaw, not the entity's; and the sprite is `textures[band % 2]` (alternating every
+/// band), with the sprite's u mirrored on the first pair of bands and every other pair after that
+/// (`if ((band / 2) % 2 == 0) swap(u0, u1)`).
 fn append_entity_fire(
     entity: &Entity,
     models: &Models,
     content: &Content,
     origin: [f64; 3],
     transform: super::Transform,
+    camera_yaw: f32,
     out: &mut DynamicGeometry,
 ) -> Result<()> {
     let flags = int_at(entity, models.ids(entity).shared_flags).unwrap_or(0);
@@ -765,8 +770,8 @@ fn append_entity_fire(
     let (dimensions, scale) = models.dimensions(entity)?;
     let position = transform.position;
     let center = Vec3::from_array(std::array::from_fn(|i| (position[i] - origin[i]) as f32));
-    // Vanilla rotates the bands with the entity state, not towards the camera.
-    let rotation = Mat4::from_rotation_y((180. - transform.yaw).to_radians());
+    // Vanilla billboards the bands with the camera's yaw about the Y axis.
+    let rotation = Mat4::from_rotation_y((180. - camera_yaw).to_radians());
     let unit = dimensions.width * scale * 1.4;
     let textures = [
         texture(content, "block/fire_0")?,
@@ -778,8 +783,14 @@ fn append_entity_fire(
     let mut z = 0.3 - (y_top as i32) as f32 * 0.02;
     let mut band = 0;
     while y_top > 0. {
-        let tex = textures[(band / 2) % 2];
+        let tex = textures[band % 2];
         let [u0, v0, u1, v1] = tex.uv;
+        // Vanilla mirrors the sprite's u on the first pair of bands and every other pair after it.
+        let (left, right) = if (band / 2) % 2 == 0 {
+            (u0, u1)
+        } else {
+            (u1, u0)
+        };
         let positions = [
             Vec3::new(-half, -y_bottom, z),
             Vec3::new(half, -y_bottom, z),
@@ -789,7 +800,7 @@ fn append_entity_fire(
         .map(|p| (center + rotation.transform_vector3(p * unit)).to_array());
         emit(
             positions,
-            [[u1, v1], [u0, v1], [u0, v0], [u1, v0]],
+            [[left, v1], [right, v1], [right, v0], [left, v0]],
             [1.; 3],
             tex.layer,
             EntityMaterial::EntityFire,
@@ -906,7 +917,15 @@ pub fn append(
                 out,
             ) {
                 Ok(true) => {
-                    append_entity_fire(entity, &models, content, origin, transform, out)?;
+                    append_entity_fire(
+                        entity,
+                        &models,
+                        content,
+                        origin,
+                        transform,
+                        camera_rotation[0],
+                        out,
+                    )?;
                     stats.animated += 1;
                     stats.submitted += 1;
                     store.slots[slot].submitted_revision = Some(store.revision);
@@ -981,6 +1000,7 @@ pub fn append(
                         content,
                         origin,
                         transform,
+                        camera_rotation[0],
                         out,
                     )?;
                 }
@@ -1077,6 +1097,7 @@ pub fn append(
                         content,
                         origin,
                         transform,
+                        camera_rotation[0],
                         out,
                     )?;
                     stats.crowd += 1;
@@ -1123,7 +1144,15 @@ pub fn append(
             &mut stats,
         )?;
         if entity.binding.as_ref().is_some_and(Result::is_ok) {
-            append_entity_fire(entity, &models, content, origin, transform, out)?;
+            append_entity_fire(
+                entity,
+                &models,
+                content,
+                origin,
+                transform,
+                camera_rotation[0],
+                out,
+            )?;
         }
         if out.vertices.len() > start {
             stats.submitted += 1;
@@ -4123,12 +4152,60 @@ mod tests {
                 );
                 half *= 0.9;
             }
-            // Two bands per sprite, as in vanilla.
+            // The sprite alternates every band (`textures[band % 2]`) and its u is mirrored on the
+            // first pair of bands and every other pair after that, as in vanilla.
             for band in 0..quads.len() {
-                let expected = if (band / 2) % 2 == 0 { 42 } else { 43 };
+                let expected = if band % 2 == 0 { 42 } else { 43 };
                 assert_eq!(quads[band][0].texture_layer, expected, "band {band} sprite");
+                let u_left = quads[band][0].uv[0];
+                let u_right = quads[band][1].uv[0];
+                let mirrored = (band / 2) % 2 == 0;
+                assert!(
+                    if mirrored {
+                        u_left < u_right
+                    } else {
+                        u_left > u_right
+                    },
+                    "band {band} mirror: u {u_left}..{u_right}"
+                );
             }
         }
+        // The bands billboard with the CAMERA's yaw: seen from a camera turned 90 degrees the
+        // quad's width lies on z, where the entity's own yaw (180 in the fixture) would leave it
+        // on x. Reverting to `transform.yaw` turns this red.
+        store.slots[0].metadata.insert(0, Metadata::Byte(1));
+        let mut geometry = DynamicGeometry::default();
+        append(
+            &mut store,
+            crate::entities::EntityRenderFrame {
+                maps: crate::ui::MapRenderFixture::empty().view(),
+                tint_source: &|_, _| Ok([1.; 3]),
+                content: &content,
+                origin: [0.; 3],
+                camera: [0.; 3],
+                camera_rotation: [90., 0.],
+                radius: 32.,
+                tick: 0,
+                partial: 0.,
+                game_time: 0,
+                clock_environment: None,
+                light: &|_| Ok(Some([15., 0.])),
+                bed_direction: &|_| None,
+            },
+            &mut geometry,
+        )
+        .unwrap();
+        let turned = geometry
+            .vertices
+            .chunks(4)
+            .find(|quad| quad[0].texture_layer == 42 || quad[0].texture_layer == 43)
+            .expect("a turning camera still draws the first band");
+        let span = |axis: usize| {
+            let values = turned.iter().map(|v| v.position[axis]);
+            values.clone().fold(f32::MIN, f32::max) - values.fold(f32::MAX, f32::min)
+        };
+        assert!(span(0) < 0.001, "camera yaw 90 puts the width on z, not x");
+        assert!((span(2) - 2. * 0.5 * unit).abs() < 0.001, "band width on z");
     }
 
     #[test]
