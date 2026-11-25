@@ -3645,6 +3645,19 @@ mod tests {
         assert!(!by_material.contains_key(&EntityMaterial::EntityFire));
         assert!(!layers.contains_key("EntityFire#42"));
         assert_eq!(by_material[&EntityMaterial::Leash], 6);
+        // A pure read: summarising the same frame twice gives the same map, and the geometry it
+        // reads is untouched (the observation runs this every frame, so it may not mutate).
+        let before = geometry.clone();
+        let first = summarize_layers(&geometry, &bases);
+        let second = summarize_layers(&geometry, &bases);
+        assert_eq!(first.1, second.1, "same frame, same signature");
+        assert_eq!(geometry.vertices.len(), before.vertices.len());
+        for (after, before) in geometry.vertices.iter().zip(before.vertices.iter()) {
+            assert_eq!(after.position, before.position);
+        }
+        for material in 0..EntityMaterial::COUNT {
+            assert_eq!(geometry.indices[material], before.indices[material]);
+        }
     }
 
     #[test]
