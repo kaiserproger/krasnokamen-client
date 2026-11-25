@@ -1386,9 +1386,9 @@ pub(super) fn fluid_flow(
             })
         },
         |p, direction| {
-            // A whole cube is a solid face on every side, so an unheld cell pushes a falling
-            // stream down exactly as a stone block would; treating it as air here invented a
-            // push the server never sends.
+            // A whole cube is a solid face on every side, exactly as the server's own sampler
+            // treats an unheld cell. `false` here took the downward pull away from a falling
+            // stream beside the hole; the pull a player feels is client-computed either way.
             let Some(state) = world.block(p) else {
                 return Ok(true);
             };
