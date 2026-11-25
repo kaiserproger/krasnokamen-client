@@ -77,6 +77,7 @@ impl Player {
             self.sprint_trigger -= 1;
         }
         if let Some(vehicle) = entities.vehicle_of(self.entity_id) {
+            self.last_branch = 1;
             self.vehicle = Some(vehicle);
             self.predict_vehicle(
                 world, content, inventory, entities, input, tick, world_tick, out,
@@ -272,6 +273,7 @@ impl Player {
         let speed = self.attribute("minecraft:movement_speed") as f32
             * if self.sprinting { 1.3 } else { 1. };
         if self.game_mode == 3 {
+            self.last_branch = 2;
             self.add_relative(
                 movement,
                 self.abilities.flying_speed * if self.sprinting { 2. } else { 1. },
@@ -289,6 +291,17 @@ impl Player {
         if self.gliding && env.climbable {
             self.gliding = false;
         }
+        self.last_branch = if flight {
+            7
+        } else if env.water > 0. {
+            3
+        } else if env.lava > 0. {
+            4
+        } else if self.gliding {
+            5
+        } else {
+            6
+        };
         if env.water > 0. && !flight {
             if self.swimming {
                 let look = self.look_direction()[1];

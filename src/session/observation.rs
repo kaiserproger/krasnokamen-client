@@ -175,6 +175,10 @@ impl Session {
             // `grounded` and `velocity` on each acknowledgement, which looks exactly like a client
             // that never moves; the reconciliation counters tell the two apart.
             "corrections":player.corrections,"last_correction_distance":player.last_correction_distance,
+            // The branch `predict` takes decides whether gravity, buoyancy or nothing at all
+            // reaches `wanted`; a still, ungrounded player needs this before anyone reads the
+            // collision code.
+            "gliding":player.gliding,"swimming":player.swimming,"last_branch":player.last_branch,
             "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
             "below_block_loaded":self.world.block([player.position[0].floor() as i32,
                 (player.position[1]-0.5000001).floor() as i32,
@@ -1896,6 +1900,10 @@ mod destruction_tests {
         assert!(
             observation["player"]["pose_known"].is_boolean(),
             "pose_known must be reported as a boolean, not inferred from world_ready"
+        );
+        assert!(
+            observation["player"]["last_branch"].is_u64(),
+            "the branch predict took must be reported, not inferred"
         );
         assert!(
             observation["player"]["predict_ticks"].is_u64()
