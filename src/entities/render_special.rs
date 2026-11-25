@@ -325,10 +325,16 @@ pub(crate) fn append(
                 | "minecraft:tnt"
                 | "minecraft:falling_block"
         ) {
-            // CONTROL (D123 MODEL-ENTITY-LEASH): the rope dispatch is deleted, so a leashed mob
-            // falls through to its own rig exactly as before the fix; `append_leash` stays in
-            // world_fx as a kept helper. `dead_code` is allowed crate-wide (src/lib.rs).
-            return Ok(Handled::Unhandled);
+            return world_fx::append_leash(
+                entity,
+                store,
+                models,
+                origin,
+                tick,
+                partial,
+                light_source,
+                out,
+            );
         }
         if store.slots[slot].type_name == "minecraft:painting" {
             return painting::append(
