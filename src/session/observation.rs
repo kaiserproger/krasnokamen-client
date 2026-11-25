@@ -1882,6 +1882,45 @@ mod destruction_tests {
     /// `tick_detail_ms[5]` at zero while the client keeps ticking
     /// (CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK).
     #[test]
+    fn a_predictor_that_stops_early_names_the_reason() {
+        // CLIENT-NO-GROUND-BESIDE-QUARANTINED-CHUNK: the scene measured a player whose
+        // predictor entered (predict_ticks climbing) but returned before the movement math
+        // (`last_stage` 103) with no `movement_blocked` at all. Either outcome may be right,
+        // but never both: a frozen player either names its refusal or completes the stage.
+        use crate::player::InteractionWorld;
+        let mut session = crate::session::mining_start_tests::session();
+        session.player.pose_known = true;
+        // The body's one-cell collision margin (player/collision.rs:511-531) reaches x = 16,
+        // which no chunk covers: the same shape as a refused column beside the player.
+        session.player.position = [15.5, 4.0, 8.5];
+        let content = session.content.take().expect("content");
+        let keys = std::collections::BTreeSet::new();
+        let mut out = Vec::new();
+        for tick in 0..3 {
+            session
+                .player
+                .tick(
+                    InteractionWorld {
+                        world: &session.world,
+                        content: &content,
+                        inventory: &session.inventory,
+                        entities: &session.entities,
+                    },
+                    &keys,
+                    tick,
+                    tick,
+                    &mut out,
+                )
+                .unwrap();
+        }
+        assert!(
+            session.player.last_stage >= 104 || session.player.movement_blocked.is_some(),
+            "predict left stage {} with movement_blocked {:?}: a frozen player must name its cause",
+            session.player.last_stage,
+            session.player.movement_blocked
+        );
+    }
+    #[test]
     fn observation_reports_the_local_prediction_and_the_tick_path() {
         let mut session = crate::session::mining_start_tests::session();
         // The player block is only reported in play (the tool payload early-returns otherwise).
