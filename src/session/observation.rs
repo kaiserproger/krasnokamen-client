@@ -169,7 +169,12 @@ impl Session {
             // prediction waits for terrain and the player never steps or grounds.
             // A spectator or flying player never grounds and ignores walking input, so a
             // "player is not standing" gate must show the mode before it blames terrain.
+            "game_mode":player.game_mode,
             "abilities_flying":player.abilities.flying,"terrain_waits":player.terrain_waits,"predict_ticks":player.predict_ticks,
+            // A server that refuses the local move and teleports the player back every tick resets
+            // `grounded` and `velocity` on each acknowledgement, which looks exactly like a client
+            // that never moves; the reconciliation counters tell the two apart.
+            "corrections":player.corrections,"last_correction_distance":player.last_correction_distance,
             "feet_block_loaded":self.world.block(player.position.map(|v|v.floor() as i32)).is_some(),
             "below_block_loaded":self.world.block([player.position[0].floor() as i32,
                 (player.position[1]-0.5000001).floor() as i32,
