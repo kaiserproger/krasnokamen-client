@@ -553,9 +553,10 @@ impl Player {
         pos: [i32; 3],
         fluid: FluidState,
     ) -> Result<f64> {
-        let above = world
-            .block([pos[0], pos[1] + 1, pos[2]])
-            .ok_or("unloaded_fluid_neighborhood")?;
+        // A cell of an unheld chunk is solid, and solid holds no fluid.
+        let Some(above) = world.block([pos[0], pos[1] + 1, pos[2]]) else {
+            return Ok(f64::from(fluid.height()));
+        };
         Ok(
             if content
                 .info(above)?
@@ -576,7 +577,10 @@ impl Player {
         kind: FluidKind,
     ) -> Result<bool> {
         let p = point.map(|v| v.floor() as i32);
-        let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+        // A cell of an unheld chunk is solid, and solid holds no fluid.
+        let Some(state) = world.block(p) else {
+            return Ok(false);
+        };
         let Some(f) = content.info(state)?.fluid else {
             return Ok(false);
         };
@@ -822,9 +826,11 @@ impl Player {
                 (self.position[1] - 0.2).floor() as i32,
                 self.position[2].floor() as i32,
             ];
-            let state = world
-                .block(below)
-                .ok_or("unloaded_collision_neighborhood")?;
+            // A cell of an unheld chunk is solid and has no bounce material.
+            let Some(state) = world.block(below) else {
+                self.velocity[1] = 0.;
+                return Ok(());
+            };
             self.velocity[1] = if (content.name(state) == Some("minecraft:slime_block")
                 || content.block_has_tag(state, "minecraft:beds")?)
                 && !input.has(5)
@@ -851,10 +857,14 @@ impl Player {
         // Entity.move applies the destination block's factor before travel applies drag/gravity.
         if !self.abilities.flying && !self.gliding {
             let p = self.position.map(|v| v.floor() as i32);
-            let inside = world.block(p).ok_or("unloaded_collision_neighborhood")?;
-            let below = world
-                .block([p[0], (self.position[1] - 0.5000001).floor() as i32, p[2]])
-                .ok_or("unloaded_collision_neighborhood")?;
+            let Some(inside) = world.block(p) else {
+                return Ok(());
+            };
+            let Some(below) =
+                world.block([p[0], (self.position[1] - 0.5000001).floor() as i32, p[2]])
+            else {
+                return Ok(());
+            };
             let factor = self.block_factor(content, inside, below, false)?;
             let factor =
                 factor + (1. - factor) * self.attribute("minecraft:movement_efficiency") as f32;
@@ -1217,9 +1227,10 @@ pub(super) fn contains_fluid(world: &World, content: &Content, bounds: Bounds) -
     for y in bounds.min[1].floor() as i32..bounds.max[1].ceil() as i32 {
         for z in bounds.min[2].floor() as i32..bounds.max[2].ceil() as i32 {
             for x in bounds.min[0].floor() as i32..bounds.max[0].ceil() as i32 {
-                let state = world
-                    .block([x, y, z])
-                    .ok_or("unloaded_fluid_neighborhood")?;
+                // A cell of an unheld chunk is solid and holds no fluid.
+                let Some(state) = world.block([x, y, z]) else {
+                    continue;
+                };
                 if content.info(state)?.fluid.is_some() {
                     return Ok(true);
                 }
@@ -1290,7 +1301,10 @@ pub(super) fn fluid_contact_scan(
         for y in scan.min[1].floor() as i32..scan.max[1].ceil() as i32 {
             for z in scan.min[2].floor() as i32..scan.max[2].ceil() as i32 {
                 let position = [x, y, z];
-                let state = world.block(position).ok_or("unloaded_fluid_neighborhood")?;
+                // A cell of an unheld chunk is solid and holds no fluid.
+                let Some(state) = world.block(position) else {
+                    continue;
+                };
                 let Some(fluid) = content.info(state)?.fluid else {
                     continue;
                 };
@@ -1358,7 +1372,13 @@ pub(super) fn fluid_flow(
         pos,
         fluid,
         |p| {
-            let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+            // An unheld cell is solid: it blocks the flow and carries no fluid of its own.
+            let Some(state) = world.block(p) else {
+                return Ok(crate::protocol::models::fluids::FluidSample {
+                    fluid: None,
+                    blocks_motion: true,
+                });
+            };
             let info = content.info(state)?;
             Ok(crate::protocol::models::fluids::FluidSample {
                 fluid: info.fluid,
@@ -1366,7 +1386,12 @@ pub(super) fn fluid_flow(
             })
         },
         |p, direction| {
-            let state = world.block(p).ok_or("unloaded_fluid_neighborhood")?;
+            // A whole cube is a solid face on every side, so an unheld cell pushes a falling
+            // stream down exactly as a stone block would; treating it as air here invented a
+            // push the server never sends.
+            let Some(state) = world.block(p) else {
+                return Ok(true);
+            };
             content.fluid_solid_face(state, fluid.kind, direction)
         },
     )

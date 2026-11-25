@@ -853,12 +853,14 @@ impl App {
                                         value["render"] = render;
                                     }
                                 }
-                                // The physics gate: a local player that refuses to predict (an
-                                // unloaded neighbour, a blocked collision scan) has no movement
-                                // and no `on_ground`, and this is the only value that names why.
+                                // The physics gate: a local player that refuses to predict has no
+                                // movement and no `on_ground`, and this is the only value that
+                                // names why. Read the live player: `shared.data` is the last
+                                // published map, so mirroring it showed the previous frame's
+                                // (often null) reason beside this frame's counters.
                                 if value.get("movement_blocked").is_none() {
                                     value["movement_blocked"] =
-                                        shared.data["movement_blocked"].clone();
+                                        json!(self.session.player.movement_blocked);
                                 }
                             }
                             let _ = request.reply.send(Ok(value));

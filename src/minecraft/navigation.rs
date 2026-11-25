@@ -31,8 +31,9 @@ struct ReceivedSpace<'a> {
     colliders: &'a mut Vec<Bounds>,
 }
 impl ReceivedSpace<'_> {
-    /// True when the target cell holds colliding geometry. Unloaded reads
-    /// as non-solid; arrival still needs a nearby collision-free pose.
+    /// True when the target cell holds colliding geometry. A cell of an unheld chunk is a
+    /// solid cube, so an undelivered target reads as solid; arrival still needs a nearby
+    /// collision-free pose (`safe`).
     fn target_solid(&mut self, target: [i32; 3]) -> Result<bool> {
         let area = Bounds {
             min: [
@@ -46,13 +47,11 @@ impl ReceivedSpace<'_> {
                 f64::from(target[2]) + 1.,
             ],
         };
-        if !self.gather(area)? {
-            return Ok(false);
-        }
+        self.gather(area)?;
         Ok(self.colliders.iter().any(|b| b.intersects(area)))
     }
-    fn gather(&mut self, area: Bounds) -> Result<bool> {
-        match collision::gather(
+    fn gather(&mut self, area: Bounds) -> Result<()> {
+        collision::gather(
             &self.session.world,
             self.session
                 .content
@@ -62,11 +61,7 @@ impl ReceivedSpace<'_> {
             self.session.world_tick,
             area,
             self.colliders,
-        ) {
-            Ok(()) => Ok(true),
-            Err(error) if error == "unloaded_collision_neighborhood" => Ok(false),
-            Err(error) => Err(error),
-        }
+        )
     }
     fn safe(&self, area: Bounds) -> Result<bool> {
         let world = &self.session.world;
@@ -118,10 +113,8 @@ impl Space for ReceivedSpace<'_> {
         {
             return Ok(false);
         }
-        if !self.gather(area)?
-            || self.colliders.iter().any(|b| b.intersects(area))
-            || !self.safe(area)?
-        {
+        self.gather(area)?;
+        if self.colliders.iter().any(|b| b.intersects(area)) || !self.safe(area)? {
             return Ok(false);
         }
         let content = self
@@ -158,7 +151,8 @@ impl Space for ReceivedSpace<'_> {
                 position[2] + half - 0.001,
             ],
         };
-        if !self.gather(area)? || !self.safe(area)? {
+        self.gather(area)?;
+        if !self.safe(area)? {
             return Ok(false);
         }
         Ok(self
@@ -171,9 +165,7 @@ impl Space for ReceivedSpace<'_> {
             min: [f64::from(x) + 0.2, low - 0.01, f64::from(z) + 0.2],
             max: [f64::from(x) + 0.8, high + 0.01, f64::from(z) + 0.8],
         };
-        if !self.gather(area)? {
-            return Ok(());
-        }
+        self.gather(area)?;
         for b in self.colliders.iter() {
             if b.max[1] >= low
                 && b.max[1] <= high

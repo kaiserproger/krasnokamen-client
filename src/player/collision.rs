@@ -371,7 +371,10 @@ pub(super) fn collect_inside(
                 }
                 used = step + 1;
                 let contact = (|| -> Result<Option<InsideVisit>> {
-                    let state = world.block(position).ok_or("unloaded_inside_block")?;
+                    let Some(state) = world.block(position) else {
+                        // Solid, but not a block identity with an inside effect: nothing applies.
+                        return Ok(None);
+                    };
                     if matches!(
                         content.name(state),
                         Some("minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
@@ -467,7 +470,10 @@ pub struct Context {
 
 pub(crate) fn climbable(world: &World, content: &Content, position: [f64; 3]) -> Result<bool> {
     let p = position.map(|value| value.floor() as i32);
-    let state = world.block(p).ok_or("unloaded_climb_neighborhood")?;
+    let Some(state) = world.block(p) else {
+        // A cell of an unheld chunk is solid on the server, and solid is not climbable.
+        return Ok(false);
+    };
     if content.block_has_tag(state, "minecraft:climbable")? {
         return Ok(true);
     }
@@ -477,9 +483,9 @@ pub(crate) fn climbable(world: &World, content: &Content, position: [f64; 3]) ->
     let props = content
         .state_properties(state)
         .ok_or("missing_block_properties")?;
-    let lower = world
-        .block([p[0], p[1] - 1, p[2]])
-        .ok_or("unloaded_climb_neighborhood")?;
+    let Some(lower) = world.block([p[0], p[1] - 1, p[2]]) else {
+        return Ok(false);
+    };
     Ok(props.get("open").is_some_and(|value| value == "true")
         && content.name(lower) == Some("minecraft:ladder")
         && content
@@ -527,7 +533,27 @@ pub fn gather_with_context(
                 if y < world.min_y || y >= world.min_y + world.height {
                     continue;
                 }
-                let state = world.block(p).ok_or("unloaded_collision_neighborhood")?;
+                // The server's own sampler resolves a cell of an unheld chunk as
+                // `BlockMaterial::Solid` (mc-core `tick.rs`, "Missing chunk blocks movement"), so the
+                // client must do the same: aborting the scan instead leaves the local player
+                // frozen and ungrounded on real ground beside the hole, and any move the client
+                // does send is teleported back by the server. That solid material is a whole cube,
+                // which is also a floor: the server's `supported` stands a body on it.
+                let Some(state) = world.block(p) else {
+                    let cube = Bounds {
+                        min: p.map(f64::from),
+                        max: p.map(|v| f64::from(v) + 1.),
+                    };
+                    // Same filter as every shape below: the scan's one-cell margin reaches cells
+                    // the body never touches, and callers read an empty list as "the pose fits".
+                    if cube.intersects(bounds) {
+                        if out.len() == 16384 {
+                            return Err("collision_shape_bound".into());
+                        }
+                        out.push(cube);
+                    }
+                    continue;
+                };
                 if entities.append_block_collision(p, world, content, tick, out)? {
                     continue;
                 }
