@@ -55,6 +55,7 @@ impl Session {
         match intent {
             InputIntent::ReleaseAll => {
                 self.keys.clear();
+                self.control_down = false;
                 self.player.release_all(&mut self.commands)?;
                 if let Some(ui) = &mut self.ui {
                     ui.release_all();
@@ -67,6 +68,9 @@ impl Session {
                 } else {
                     self.commands.clear();
                 }
+            }
+            InputIntent::Control { down } => {
+                self.control_down = down;
             }
             InputIntent::Look { yaw, pitch } => self.player.look(yaw, pitch)?,
             InputIntent::Hotbar { slot } => {
@@ -81,6 +85,14 @@ impl Session {
                 }
             }
             InputIntent::Key { key, pressed } => {
+                // The window reports Ctrl through `ModifiersChanged`, but the automation
+                // seam presses named keys, so record a Ctrl key event here too.
+                if key.eq_ignore_ascii_case("key.keyboard.left.control")
+                    || key.eq_ignore_ascii_case("key.keyboard.right.control")
+                    || key.eq_ignore_ascii_case("key.keyboard.control")
+                {
+                    self.control_down = pressed;
+                }
                 let key = if key == "key.keyboard.tab" && self.screen() == "game" {
                     self.bindings
                         .action(crate::controls::Binding::Key(winit::keyboard::KeyCode::Tab))
@@ -179,7 +191,12 @@ impl Session {
                             self.execute_ui(intent)?;
                         }
                         "drop" if self.phase == "play" => {
-                            self.interact(InteractionIntent::Drop { whole_stack: false })?;
+                            // Vanilla `Minecraft.handleKeybinds` calls
+                            // `player.drop(Screen.hasControlDown())`: Ctrl held means the
+                            // whole selected stack, otherwise one item.
+                            self.interact(InteractionIntent::Drop {
+                                whole_stack: self.control_down,
+                            })?;
                         }
                         // A press is one click at the next tick even when its
                         // release arrives before that tick (KeyMapping.click).
@@ -2501,6 +2518,49 @@ mod item_key_tests {
             drop_actions(&first) + drop_actions(&second),
             1,
             "a held drop key does not repeat: {first:?} {second:?}"
+        );
+    }
+
+    /// The world-level drop key consults Ctrl like vanilla's
+    /// `player.drop(Screen.hasControlDown())`: one press sends ordinal 3 (drop the
+    /// stack) while Ctrl is held and 4 (drop one item) without it. Both are read
+    /// from the PLAYER_ACTION body the real input path puts on the wire.
+    #[test]
+    fn control_held_drop_sends_the_whole_stack_ordinal() {
+        fn dropped(window: &[(i32, Vec<u8>)]) -> Vec<i32> {
+            window
+                .iter()
+                .filter(|(id, _)| *id == sb::PLAYER_ACTION)
+                .map(|(_, body)| Reader::new(body).var().unwrap())
+                .filter(|ordinal| matches!(ordinal, 4 | 5))
+                .collect()
+        }
+        let (mut session, frames, _stop) = session_with_peer();
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![5],
+            "without Ctrl one item is dropped"
+        );
+        session.input(InputIntent::Control { down: true }).unwrap();
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![4],
+            "Ctrl held drops the selected stack"
+        );
+        session.input(InputIntent::Control { down: false }).unwrap();
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![5],
+            "releasing Ctrl returns to one item per press"
         );
     }
 

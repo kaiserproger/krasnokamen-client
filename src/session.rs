@@ -180,6 +180,9 @@ pub struct Session {
     pub(crate) client_tick: u64,
     pub(crate) world_tick: u64,
     keys: BTreeSet<String>,
+    /// The window's Ctrl state (`Screen.hasControlDown`): the drop key reads it
+    /// to send a whole-stack drop. ReleaseAll clears it like any held input.
+    control_down: bool,
     registries: BTreeMap<String, Vec<(String, Value)>>,
     registry_tags: BTreeMap<String, BTreeMap<String, Vec<i32>>>,
     features: Arc<BTreeSet<String>>,
@@ -317,6 +320,7 @@ impl Session {
             client_tick: 0,
             world_tick: 0,
             keys: BTreeSet::new(),
+            control_down: false,
             registries: BTreeMap::new(),
             registry_tags: BTreeMap::new(),
             features: Arc::new(BTreeSet::new()),

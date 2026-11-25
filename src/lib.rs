@@ -1501,6 +1501,11 @@ impl ApplicationHandler for App {
                     logo: state.super_key(),
                 };
                 self.shift_held = state.shift_key();
+                // `Screen.hasControlDown` for gameplay keys that carry no UI intent:
+                // the session's drop handler reads it, never the App's copy.
+                let _ = self.session.input(InputIntent::Control {
+                    down: state.control_key(),
+                });
             }
             WindowEvent::Ime(ime) if self.focused && self.session.text_field_focused() => match ime
             {
