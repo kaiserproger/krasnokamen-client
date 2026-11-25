@@ -297,13 +297,14 @@ pub(crate) fn append(
     out: &mut DynamicGeometry,
 ) -> Result<Handled> {
     let entity = &store.slots[slot];
-    // CONTROL (D123 MODEL-ENTITY-TNT-FALLING-LIGHTNING): the pre-image guard admitted only the
-    // painting and item-frame kinds, so primed TNT, falling blocks and lightning bolts fell out
-    // here with no draw call. The leash clauses stay: MODEL-ENTITY-LEASH is already promoted and
-    // its dispatch carries the rope.
     if !matches!(
         entity.type_name.as_str(),
-        "minecraft:painting" | "minecraft:item_frame" | "minecraft:glow_item_frame"
+        "minecraft:painting"
+            | "minecraft:item_frame"
+            | "minecraft:glow_item_frame"
+            | "minecraft:tnt"
+            | "minecraft:falling_block"
+            | "minecraft:lightning_bolt"
     ) && entity.leash_value().is_none()
         && entity.leash_holder_id.is_none()
     {
@@ -313,6 +314,9 @@ pub(crate) fn append(
     let index_starts = out.indices.each_ref().map(Vec::len);
     let result = (|| {
         let entity = &store.slots[slot];
+        if entity.type_name == "minecraft:lightning_bolt" {
+            return world_fx::append_bolt(entity, origin, transform, out);
+        }
         if !matches!(
             entity.type_name.as_str(),
             "minecraft:painting"
@@ -360,8 +364,27 @@ pub(crate) fn append(
         else {
             return Ok(Handled::PendingLighting);
         };
-        // CONTROL (D123 MODEL-ENTITY-TNT-FALLING-LIGHTNING): the tnt/falling-block block draw is
-        // deleted here; `append_block` stays in world_fx as a kept helper.
+        if matches!(
+            entity.type_name.as_str(),
+            "minecraft:tnt" | "minecraft:falling_block"
+        ) {
+            return world_fx::append_block(
+                store,
+                slot,
+                models,
+                content,
+                p::EntityDrawFrame {
+                    origin,
+                    transform,
+                    tick,
+                    partial,
+                    light,
+                    parent: None,
+                },
+                tint_source,
+                out,
+            );
+        }
         item_frame::append(
             entity,
             models,
