@@ -94,6 +94,7 @@ impl Player {
             // LocalPlayer waits for terrain rather than predicting into a missing
             // column. Keep the session and teleport acknowledgement alive.
             self.velocity = [0.; 3];
+            self.terrain_waits = self.terrain_waits.saturating_add(1);
             return Ok(());
         };
         // Overlapping living entities push the local player away (vanilla client
