@@ -20,6 +20,12 @@ pub enum InputIntent {
         slot: u8,
     },
     ReleaseAll,
+    /// The window's Ctrl key state, as vanilla's `Screen.hasControlDown` reads
+    /// it. Gameplay key intents carry no modifiers of their own, so the drop
+    /// key needs this separate report to choose between one item and the stack.
+    Control {
+        down: bool,
+    },
     Ui {
         intent: crate::ui::UiIntent,
     },
