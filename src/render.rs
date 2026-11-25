@@ -1569,7 +1569,10 @@ impl Renderer {
                     metadata["texture_revision"] = json!(scene.texture_revision.to_string());
                     metadata["lightmap_revision"] =
                         json!(self.lightmap_revision.map(|revision| revision.to_string()));
-                    metadata["entity_extraction"] = json!(scene.entity_presentation);
+                    // A captured frame, so this is where the layer summary is built; extraction
+                    // itself stores only `entity_material_bases` (review: no per-frame work).
+                    metadata["entity_extraction"] =
+                        json!(scene.entity_presentation.summarized(&scene.dynamic));
                     let emitted_indices =
                         scene.dynamic.indices.iter().map(Vec::len).sum::<usize>() as u64;
                     let submitted_entities = (self.stats.entity_submitted_indices

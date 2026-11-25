@@ -117,13 +117,8 @@ fn accumulate(rgba: &[u8], width: usize, height: usize, sum: &mut [u32]) {
 }
 
 fn presentation_metadata(scene: &crate::api::Scene, entity_extract_ms: f64) -> serde_json::Value {
-    let mut presented = scene.entity_presentation.clone();
-    if let Some(bases) = presented.entity_material_bases {
-        // Capture is the only place the summary is computed (review: no per-frame allocation).
-        let (totals, layers) = crate::entities::summarize_layers(&scene.dynamic, &bases);
-        presented.entity_indices_by_material = totals;
-        presented.entity_layer_geometry = layers;
-    }
+    // Capture is the only place the summary is computed (review: no per-frame allocation).
+    let presented = scene.entity_presentation.summarized(&scene.dynamic);
     serde_json::json!({
         "crowd_instances": scene.crowd.instances.len(),
         "crowd_fallback": presented.crowd_fallback,

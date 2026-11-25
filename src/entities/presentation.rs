@@ -153,6 +153,22 @@ pub struct PresentationStats {
     pub ticked: u64,
     pub waited: u64,
 }
+
+impl PresentationStats {
+    /// The stats a frame report carries: extraction stores only `entity_material_bases`, so the
+    /// per-material totals and the per-layer bounds are built HERE, once, for a frame that is
+    /// actually captured (`capture::presentation_metadata` and the automation capture in
+    /// `render.rs`), never on a rendered frame.
+    pub(crate) fn summarized(&self, geometry: &DynamicGeometry) -> Self {
+        let mut presented = self.clone();
+        if let Some(bases) = presented.entity_material_bases {
+            let (totals, layers) = summarize_layers(geometry, &bases);
+            presented.entity_indices_by_material = totals;
+            presented.entity_layer_geometry = layers;
+        }
+        presented
+    }
+}
 pub(super) fn value<'a>(models: &Models, e: &'a Entity, name: &str) -> Option<&'a Metadata> {
     models
         .entity_accessor(e, name)
