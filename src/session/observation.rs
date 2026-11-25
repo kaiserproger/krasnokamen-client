@@ -1042,10 +1042,15 @@ impl Session {
                     .map(Vec::len)
                     .sum::<usize>();
                 self.scene.entity_presentation.entity_indices = entity_indices;
-                // Nothing is built here: store where the pass began (a fixed-size array) and let
-                // capture derive both the per-material counts and the per-layer bounds, so a
-                // rendered frame allocates nothing for the summary.
+                // Nothing is built here: store where the pass began and ended (two fixed-size
+                // arrays) and let capture derive both the per-material counts and the per-layer
+                // bounds, so a rendered frame allocates nothing for the summary. The end is taken
+                // after the shadow pass: block entities, the outline and nameplates append to the
+                // same `scene.dynamic` from here on and must not enter the entity summary.
+                let entity_material_ends: [usize; crate::api::EntityMaterial::COUNT] =
+                    std::array::from_fn(|material| self.scene.dynamic.indices[material].len());
                 self.scene.entity_presentation.entity_material_bases = Some(entity_material_bases);
+                self.scene.entity_presentation.entity_material_ends = Some(entity_material_ends);
                 self.scene
                     .entity_presentation
                     .entity_indices_by_material

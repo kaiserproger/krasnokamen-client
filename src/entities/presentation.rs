@@ -50,17 +50,19 @@ pub struct LayerGeometry {
     pub max: [f32; 3],
 }
 
-/// The cheap half of the summary: how many indices each material gained after `bases`. Extraction
-/// runs this every dynamic frame; the per-layer bounds are only built when a frame is captured.
+/// The cheap half of the summary: how many indices each material gained in `[base, end)`. It is
+/// only called from `summarize_layers`, i.e. once per CAPTURED frame (the review's hot-path fix).
 pub(crate) fn material_totals(
     geometry: &DynamicGeometry,
     bases: &[usize; EntityMaterial::COUNT],
+    ends: &[usize; EntityMaterial::COUNT],
 ) -> BTreeMap<EntityMaterial, usize> {
     let mut totals = BTreeMap::new();
     for material in EntityMaterial::ALL {
-        let count = geometry.indices[material as usize]
-            .len()
-            .saturating_sub(bases[material as usize]);
+        let count = ends[material as usize]
+            .max(bases[material as usize])
+            .saturating_sub(bases[material as usize])
+            .min(geometry.indices[material as usize].len());
         if count > 0 {
             totals.insert(material, count);
         }
@@ -76,11 +78,15 @@ pub(crate) fn material_totals(
 pub(crate) fn summarize_layers(
     geometry: &DynamicGeometry,
     bases: &[usize; EntityMaterial::COUNT],
+    ends: &[usize; EntityMaterial::COUNT],
 ) -> (BTreeMap<EntityMaterial, usize>, Vec<LayerGeometry>) {
-    let by_material = material_totals(geometry, bases);
+    let by_material = material_totals(geometry, bases, ends);
     let mut layers: BTreeMap<(EntityMaterial, u32), LayerGeometry> = BTreeMap::new();
     for material in EntityMaterial::ALL {
-        let slot = &geometry.indices[material as usize][bases[material as usize]..];
+        // `[base, end)` is the entity pass alone: block entities, the outline and nameplates are
+        // appended to the same `scene.dynamic` after the shadow geometry and must not enter.
+        let slot = &geometry.indices[material as usize]
+            [bases[material as usize]..ends[material as usize].max(bases[material as usize])];
         for &index in slot {
             let Some(vertex) = geometry.vertices.get(index as usize) else {
                 continue;
@@ -138,6 +144,10 @@ pub struct PresentationStats {
     /// Where the entity pass began in each material's index list this frame.
     #[serde(skip)]
     pub(crate) entity_material_bases: Option<[usize; EntityMaterial::COUNT]>,
+    /// Where it ended (the frames' own indices plus the per-entity shadow quads). Block entities,
+    /// the outline and nameplates append after this and must not enter the summary.
+    #[serde(skip)]
+    pub(crate) entity_material_ends: Option<[usize; EntityMaterial::COUNT]>,
     pub lighting_pending: usize,
     pub profile_textures_pending: usize,
     /// Entities drawn by the GPU crowd renderer instead of dynamic geometry.
@@ -161,8 +171,11 @@ impl PresentationStats {
     /// `render.rs`), never on a rendered frame.
     pub(crate) fn summarized(&self, geometry: &DynamicGeometry) -> Self {
         let mut presented = self.clone();
-        if let Some(bases) = presented.entity_material_bases {
-            let (totals, layers) = summarize_layers(geometry, &bases);
+        if let (Some(bases), Some(ends)) = (
+            presented.entity_material_bases,
+            presented.entity_material_ends,
+        ) {
+            let (totals, layers) = summarize_layers(geometry, &bases, &ends);
             presented.entity_indices_by_material = totals;
             presented.entity_layer_geometry = layers;
         }
@@ -3714,7 +3727,8 @@ mod tests {
         geometry.indices[EntityMaterial::EntityFire as usize].extend([0, 1, 2, 0, 2, 3]);
         geometry.indices[EntityMaterial::Leash as usize].extend([4, 5, 6, 4, 6, 7]);
         let bases = [0; EntityMaterial::COUNT];
-        let (by_material, layers) = summarize_layers(&geometry, &bases);
+        let ends = std::array::from_fn(|material| geometry.indices[material].len());
+        let (by_material, layers) = summarize_layers(&geometry, &bases, &ends);
         assert_eq!(
             by_material.values().sum::<usize>(),
             12,
@@ -3740,7 +3754,7 @@ mod tests {
         assert_eq!(fire_total, by_material[&EntityMaterial::EntityFire]);
         // Summarising the same frame twice agrees and leaves the geometry untouched.
         let before = geometry.clone();
-        let (again_counts, again) = summarize_layers(&geometry, &bases);
+        let (again_counts, again) = summarize_layers(&geometry, &bases, &ends);
         assert_eq!(again, layers, "same frame, same summaries");
         assert_eq!(again_counts, by_material);
         assert_eq!(geometry.vertices.len(), before.vertices.len());
@@ -3752,7 +3766,7 @@ mod tests {
         }
         // A moved vertex changes the bounds but not the count.
         geometry.vertices[2].position[1] = 0.5;
-        let (_, moved) = summarize_layers(&geometry, &bases);
+        let (_, moved) = summarize_layers(&geometry, &bases, &ends);
         let moved_fire = find(&moved, EntityMaterial::EntityFire, 42);
         assert_eq!(moved_fire.indices, fire.indices);
         assert_ne!(
@@ -3762,7 +3776,7 @@ mod tests {
         // The baseline excludes what was appended before the pass (the shared cloud layer).
         let mut shifted = [0; EntityMaterial::COUNT];
         shifted[EntityMaterial::EntityFire as usize] = 6;
-        let (by_material, layers) = summarize_layers(&geometry, &shifted);
+        let (by_material, layers) = summarize_layers(&geometry, &shifted, &ends);
         assert!(!by_material.contains_key(&EntityMaterial::EntityFire));
         assert!(
             !layers
@@ -3770,6 +3784,25 @@ mod tests {
                 .any(|entry| entry.material == EntityMaterial::EntityFire)
         );
         assert_eq!(by_material[&EntityMaterial::Leash], 6);
+        // The pass ends where extraction said it did: block entities, the outline and nameplates
+        // append to the same geometry afterwards and must not enter the counts or the bounds.
+        let (pass_counts, pass_layers) = summarize_layers(&geometry, &bases, &ends);
+        geometry.indices[EntityMaterial::EntityFire as usize].extend([0, 1, 2, 0, 2, 3]);
+        geometry.vertices.push(vertex([9., 9., 9.], 42));
+        let (late_counts, late_layers) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(
+            late_counts, pass_counts,
+            "a later append must not change the pass"
+        );
+        assert_eq!(
+            late_layers, pass_layers,
+            "a later append must not move the bounds"
+        );
+        assert_eq!(
+            late_counts.values().sum::<usize>(),
+            12,
+            "the summary stays the entity pass"
+        );
     }
 
     #[test]
@@ -4009,6 +4042,21 @@ mod tests {
             layers: None,
             anger: None,
         }));
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
@@ -4095,6 +4143,21 @@ mod tests {
             layers: None,
             anger: None,
         }));
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
@@ -5006,6 +5069,21 @@ mod tests {
             .schemas
             .insert("minecraft:experience_orb".into(), schema);
         entity.type_name = "minecraft:experience_orb".into();
+        // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
+        // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
+        // mirrored and the unmirrored pair of the vanilla loop are exercised here.
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .height = 4.;
+        models
+            .schemas
+            .get_mut("minecraft:pig")
+            .unwrap()
+            .dimensions
+            .width = 0.6;
         let id = entity.handle.network_id;
         let mut store = Store::new();
         store.models = Some(std::sync::Arc::new(models));
