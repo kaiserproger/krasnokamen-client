@@ -775,10 +775,12 @@ fn append_experience_orb(
 
 /// Shared post-draw layer: special renderers and ordinary rigs obey the same fire flag.
 ///
-/// Vanilla `FlameFeatureRenderer.renderFlame` scales the pose by `bbWidth * 1.4` and stacks
-/// 1.4-unit quads from `yTop = bbHeight / scale` down to the feet, stepping 0.45 per band with the
-/// half width shrinking by 0.9, the z offset starting at `0.3 - (int)yTop * 0.02` and stepping
-/// -0.03. Two details come from the caller and the loop: `EntityRenderDispatcher.submit` passes
+/// Vanilla 26.3 `FlameFeatureRenderer.prepare` (26.1.2 calls the same body `renderFlame`) scales
+/// the pose by `bbWidth * 1.4` and stacks 1.4-unit quads of `yTop = bbHeight / scale`; the loop
+/// runs from the feet UPWARD (`y_bottom` steps -0.45 while each quad spans `-y_bottom` to
+/// `1.4 - y_bottom`), the half width shrinks by 0.9 per band, and the z offset starts at
+/// `0.3 - (int)yTop * 0.02` stepping -0.03. Two details come from the caller and the loop:
+/// `EntityRenderDispatcher.submit` passes
 /// `Mth.rotationAroundAxis(Mth.Y_AXIS, camera.orientation, ...)`, so the bands billboard with the
 /// CAMERA's yaw, not the entity's; and the sprite is `textures[band % 2]` (alternating every
 /// band), with the sprite's u mirrored on the first pair of bands and every other pair after that
