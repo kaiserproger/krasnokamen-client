@@ -2555,6 +2555,10 @@ mod item_key_tests {
         assert_eq!(sent["drop_stack"], 1, "Ctrl drops the stack: {sent}");
         assert_eq!(sent["drop_item"], 2, "and does not count as one item: {sent}");
         assert_eq!(sent["player_action"]["4"], 1, "by ordinal: {sent}");
+        // The scene reads the counters out of the observation document itself.
+        let document = session.observation();
+        assert_eq!(document.data["packets"]["sent_actions"]["drop_item"], 2,
+                   "the observation publishes the counters");
     }
 
     /// The world-level drop key consults Ctrl like vanilla's

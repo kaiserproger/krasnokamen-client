@@ -437,7 +437,7 @@ impl Session {
                 "roll_deg":self.scene.roll_deg,"position":self.scene.camera_position,
                 "motion":self.player.visual_motion_observation(),"block_motions":self.block_motion.len()},
             "inputs":{"held":self.keys},"screen":self.screen(),"breaking":self.player.breaking_observation(),"using":self.player.using_observation(self.client_tick),"events":self.events,
-            "presentation_available":self.presentation,"packets":{"counts":self.packet_counts,"unsupported_presentation":self.ignored_presentation},"audio":self.audio.as_ref().map(Audio::observation),"terrain":self.terrain.as_ref().map(Terrain::metrics),"movement_blocked":self.player.movement_blocked,
+            "presentation_available":self.presentation,"packets":{"counts":self.packet_counts,"unsupported_presentation":self.ignored_presentation,"sent_actions":self.sent_actions_value()},"audio":self.audio.as_ref().map(Audio::observation),"terrain":self.terrain.as_ref().map(Terrain::metrics),"movement_blocked":self.player.movement_blocked,
             "far_terrain":self.far.metrics(),
             "corrections":self.player.corrections,"last_correction_distance":self.player.last_correction_distance,"state_version":self.state_version});
         self.observation_envelope(data, truncated)
