@@ -29,7 +29,7 @@ mod design_tests;
 mod first_person_tests;
 mod material;
 mod mdi;
-mod mesh;
+pub(crate) mod mesh;
 mod metrics;
 mod outline;
 mod packed;
