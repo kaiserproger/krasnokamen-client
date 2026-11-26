@@ -2206,7 +2206,10 @@ impl UiState {
                         self.drag,
                         self.drag_origin,
                         self.drag_carrying,
-                        inventory.cursor.as_ref().map(|stack| (stack.id, stack.count)),
+                        inventory
+                            .cursor
+                            .as_ref()
+                            .map(|stack| (stack.id, stack.count)),
                         inventory.menu().id,
                     );
                 }

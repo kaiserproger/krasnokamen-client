@@ -650,13 +650,24 @@ mod budget_tests {
     /// smaller of the byte cap and the transparent-primitive cap `validate_size` enforces.
     #[test]
     fn entity_stream_shares_are_three_quarters_of_the_effective_limits() {
-        let effective_indices = (DYNAMIC_INDEX_BUDGET_BYTES / 4).min(MAX_TRANSPARENT_PRIMITIVES as u64 * 3);
-        assert_eq!(effective_indices, MAX_TRANSPARENT_PRIMITIVES as u64 * 3, "the primitive cap is the smaller limit");
+        let effective_indices =
+            (DYNAMIC_INDEX_BUDGET_BYTES / 4).min(MAX_TRANSPARENT_PRIMITIVES as u64 * 3);
+        assert_eq!(
+            effective_indices,
+            MAX_TRANSPARENT_PRIMITIVES as u64 * 3,
+            "the primitive cap is the smaller limit"
+        );
         assert_eq!(ENTITY_INDEX_BUDGET, effective_indices as usize / 4 * 3);
         assert_eq!(ENTITY_INDEX_BUDGET, 2_359_296);
         let vertex_share = DYNAMIC_VERTEX_BUDGET_BYTES as usize / 4 * 3;
-        assert_eq!(ENTITY_VERTEX_BUDGET, vertex_share / std::mem::size_of::<Vertex>());
-        assert!(ENTITY_VERTEX_BUDGET * std::mem::size_of::<Vertex>() <= DYNAMIC_VERTEX_BUDGET_BYTES as usize);
+        assert_eq!(
+            ENTITY_VERTEX_BUDGET,
+            vertex_share / std::mem::size_of::<Vertex>()
+        );
+        assert!(
+            ENTITY_VERTEX_BUDGET * std::mem::size_of::<Vertex>()
+                <= DYNAMIC_VERTEX_BUDGET_BYTES as usize
+        );
         assert!(ENTITY_INDEX_BUDGET * 4 <= DYNAMIC_INDEX_BUDGET_BYTES as usize);
     }
 }

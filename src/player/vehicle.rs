@@ -802,8 +802,8 @@ impl Player {
                 if v.pending_jump > 0. && (v.grounded || kind == Kind::Nautilus) {
                     let power = v.pending_jump;
                     v.pending_jump = 0.;
-                    let jump = entities.attribute(handle, "minecraft:jump_strength")? as f32
-                        * block_jump;
+                    let jump =
+                        entities.attribute(handle, "minecraft:jump_strength")? as f32 * block_jump;
                     match kind {
                         Kind::Camel => {
                             let d = f64::from(22.2222f32 * power)
@@ -1685,9 +1685,7 @@ fn finish_move(
         None => false,
     };
     if wanted[1] != moved[1] {
-        v.velocity[1] = if v.velocity[1] < 0.
-            && (name == Some("minecraft:slime_block") || beds)
-        {
+        v.velocity[1] = if v.velocity[1] < 0. && (name == Some("minecraft:slime_block") || beds) {
             let bounce = if name == Some("minecraft:slime_block") {
                 1.
             } else {

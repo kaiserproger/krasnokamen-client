@@ -6193,7 +6193,11 @@ mod tests {
             let slot = store.slots.len();
             store.ids.insert(entity.handle.network_id, slot);
             let cell = super::super::cell(entity.position);
-            store.spatial.entry(cell).or_default().insert(entity.handle.network_id);
+            store
+                .spatial
+                .entry(cell)
+                .or_default()
+                .insert(entity.handle.network_id);
             store.slots.push(entity);
         }
         let content = Content::test_cube();
@@ -6238,6 +6242,9 @@ mod tests {
         assert_eq!(stats.submitted, 0);
         // Dropping the bodies keeps the scene inside the dynamic stream, so
         // `Stream::validate_size` cannot fail the frame.
-        assert_eq!(out.vertices.len(), crate::render::mesh::ENTITY_VERTEX_BUDGET);
+        assert_eq!(
+            out.vertices.len(),
+            crate::render::mesh::ENTITY_VERTEX_BUDGET
+        );
     }
 }

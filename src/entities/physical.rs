@@ -1095,8 +1095,7 @@ impl Store {
             entity.physical.lerp_duration = 1;
             entity.physical.lerp_phase = 0.;
             let stale = std::mem::take(&mut entity.physical.lerp_span);
-            entity.physical.lerp_span = (entity.previous.position[0]
-                - entity.transform.position[0])
+            entity.physical.lerp_span = (entity.previous.position[0] - entity.transform.position[0])
                 .abs()
                 .max((entity.previous.position[2] - entity.transform.position[2]).abs())
                 .ceil() as i64;

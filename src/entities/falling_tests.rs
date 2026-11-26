@@ -209,7 +209,10 @@ fn falling_block_tick_releases_the_packet_spans_registration() {
             0,
         )
         .unwrap();
-    assert!(!store.motion_spans.is_empty(), "the packet move registers a span");
+    assert!(
+        !store.motion_spans.is_empty(),
+        "the packet move registers a span"
+    );
     let registered = store.motion_spans.clone();
     for tick in 1..=5 {
         store
