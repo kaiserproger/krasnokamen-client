@@ -15,6 +15,10 @@ use glam::{Mat4, Vec3};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// How many per-entity appearance records a capture keeps (`PresentationStats::entities`).
+pub const MAX_REPORTED_ENTITIES: usize = 64;
 
 const MAX_DYNAMIC_VERTICES: usize = 2_000_000;
 #[derive(Debug)]
@@ -24,6 +28,59 @@ pub(crate) struct Binding {
     pub style: RootStyle,
     pub(super) layers: Option<super::villagers::Layers>,
     pub(super) anger: Option<bool>,
+    /// What this binding selected, for a captured frame's per-entity report. Built once per
+    /// binding (not per frame), so a scene can read which rig and texture an entity resolved.
+    pub(super) report: Arc<EntityBindingRecord>,
+}
+
+/// One entity's resolved appearance: the rig and texture its binding selected.
+///
+/// A frame reports at most [`MAX_REPORTED_ENTITIES`] of these under
+/// `entity_extraction.entities`, and only when the frame is captured (`summarized` materializes
+/// the strings there). Extraction itself stores `Arc` handles, so a rendered frame allocates
+/// nothing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct EntityBindingRecord {
+    /// The entity's network id, the same `entity_id` an operator dump reports.
+    pub entity_id: i32,
+    pub entity_type: String,
+    pub rig: String,
+    pub texture: String,
+    /// Atlas layer of `texture` in the frame's atlas.
+    pub texture_layer: u32,
+}
+
+/// The `Arc` handles of the records a frame's extraction stored, in submission order.
+#[derive(Clone, Debug)]
+pub(crate) struct ReportedBindings {
+    entries: [Option<Arc<EntityBindingRecord>>; MAX_REPORTED_ENTITIES],
+    len: usize,
+}
+
+impl Default for ReportedBindings {
+    fn default() -> Self {
+        Self {
+            entries: std::array::from_fn(|_| None),
+            len: 0,
+        }
+    }
+}
+
+impl ReportedBindings {
+    fn push(&mut self, record: &Arc<EntityBindingRecord>) {
+        if self.len < MAX_REPORTED_ENTITIES {
+            self.entries[self.len] = Some(Arc::clone(record));
+            self.len += 1;
+        }
+    }
+
+    /// The records this frame's extraction stored, in submission order.
+    fn records(&self) -> impl Iterator<Item = &EntityBindingRecord> {
+        self.entries[..self.len]
+            .iter()
+            .flatten()
+            .map(|record| &**record)
+    }
 }
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RootStyle {
@@ -141,6 +198,14 @@ pub struct PresentationStats {
     /// Built only when a frame is captured (`capture::presentation_metadata`); extraction stores
     /// `entity_material_bases` instead, so no per-frame bounds or key work happens on render.
     pub entity_layer_geometry: Vec<LayerGeometry>,
+    /// Per-entity resolved appearance (`entity_extraction.entities`), in submission order and
+    /// capped at [`MAX_REPORTED_ENTITIES`]: which rig and texture each visible entity's binding
+    /// selected. Built only for a captured frame, like `entity_layer_geometry`; extraction stores
+    /// `Arc` handles in `reported` instead.
+    pub entities: Vec<EntityBindingRecord>,
+    /// The records this frame's extraction stored; `summarized` materializes them on capture.
+    #[serde(skip)]
+    pub(crate) reported: ReportedBindings,
     /// Where the entity pass began in each material's index list this frame.
     #[serde(skip)]
     pub(crate) entity_material_bases: Option<[usize; EntityMaterial::COUNT]>,
@@ -179,6 +244,8 @@ impl PresentationStats {
             presented.entity_indices_by_material = totals;
             presented.entity_layer_geometry = layers;
         }
+        // Capture only: the per-entity strings are cloned here, never per rendered frame.
+        presented.entities = presented.reported.records().cloned().collect();
         presented
     }
 }
@@ -404,17 +471,30 @@ pub(super) fn material(
             .get(&e.uuid)
             .and_then(|profile| profile.textures);
         let model = profile.and_then(|p| p.model).unwrap_or(default.model);
+        let rig = if model == super::PlayerModel::Slim {
+            "minecraft:player_slim#main"
+        } else {
+            "minecraft:player#main"
+        };
+        let texture_name = match profile.and_then(|p| p.skin) {
+            // A resolved profile skin has no authored path in the atlas; the rig is the report.
+            Some(_) => "profile:skin".to_owned(),
+            None => default.texture.clone(),
+        };
+        let texture = match profile.and_then(|p| p.skin) {
+            Some(region) => region,
+            None => texture(content, &texture_name)?,
+        };
         return Ok(Binding {
-            rig: if model == super::PlayerModel::Slim {
-                "minecraft:player_slim#main"
-            } else {
-                "minecraft:player#main"
-            }
-            .into(),
-            texture: match profile.and_then(|p| p.skin) {
-                Some(region) => region,
-                None => texture(content, &default.texture)?,
-            },
+            report: Arc::new(EntityBindingRecord {
+                entity_id: e.handle.network_id,
+                entity_type: e.type_name.clone(),
+                rig: rig.to_owned(),
+                texture: texture_name,
+                texture_layer: texture.layer,
+            }),
+            rig: rig.into(),
+            texture,
             style: RootStyle::Living,
             layers: None,
             anger: None,
@@ -617,12 +697,20 @@ pub(super) fn material(
     let resource = selected
         .ok_or_else(|| format!("{} variant material not yet received/resolved", e.type_name))?;
     let texture = texture(content, &resource)?;
+    let report = Arc::new(EntityBindingRecord {
+        entity_id: e.handle.network_id,
+        entity_type: e.type_name.clone(),
+        rig: rig.clone(),
+        texture: resource,
+        texture_layer: texture.layer,
+    });
     Ok(Binding {
         rig,
         texture,
         style,
         layers: super::villagers::layers(store, models, e, content)?,
         anger: anger(models, e, game_time),
+        report,
     })
 }
 // The vanilla 26.3 hulls hang their underside at model Y=6 px (boat and chest boat,
@@ -1088,6 +1176,11 @@ pub fn append(
         if store.slots[slot].binding.is_none() {
             let binding = material(store, &models, &store.slots[slot], content, game_time);
             store.slots[slot].binding = Some(binding);
+        }
+        // One `Arc` clone per visible entity; the strings are materialized only when a frame is
+        // captured (`PresentationStats::summarized`), so a rendered frame allocates nothing.
+        if let Some(Ok(binding)) = store.slots[slot].binding.as_ref() {
+            stats.reported.push(&binding.report);
         }
         if store.crowd.enabled
             && store.local_render_slot != Some(slot)
@@ -4043,6 +4136,7 @@ mod tests {
             style: RootStyle::Living,
             layers: None,
             anger: None,
+            report: Default::default(),
         }));
         let id = entity.handle.network_id;
         let mut store = Store::new();
@@ -4129,6 +4223,7 @@ mod tests {
             style: RootStyle::Living,
             layers: None,
             anger: None,
+            report: Default::default(),
         }));
         // A pig gives two bands, which never reaches the `(band / 2) % 2 == 1` sprite branch.
         // A tall, narrow box (4.0 x 0.6) gives `ceil(4.76 / 0.45)` = 11 bands, so both the
@@ -5379,6 +5474,7 @@ mod tests {
             style: RootStyle::Living,
             layers: None,
             anger: None,
+            report: Default::default(),
         }));
         let id = entity.handle.network_id;
         let mut store = Store::new();
@@ -5511,6 +5607,7 @@ mod tests {
                 style: RootStyle::Living,
                 layers: None,
                 anger: None,
+                report: Default::default(),
             }));
             let id = entity.handle.network_id;
             let mut store = Store::new();
@@ -5853,6 +5950,79 @@ mod tests {
         );
         let binding = material(&Store::default(), &models, &dragon, &content, 0).unwrap();
         assert_eq!(binding.texture.layer, 42);
+    }
+
+    #[test]
+    fn a_binding_reports_the_rig_and_texture_its_state_selected() {
+        use crate::api::DynamicGeometry;
+        // A wither skull's `DATA_DANGEROUS` picks one of two materials; the record a captured
+        // frame reports must follow the binding, not the family's default texture.
+        let (mut models, mut skull) = fixture();
+        skull.type_name = "minecraft:wither_skull".into();
+        let facts: Value = serde_json::from_str(include_str!(
+            "../../assets/krasnokamen/entities/entity-facts.json"
+        ))
+        .unwrap();
+        let family =
+            serde_json::from_value(facts["families"]["minecraft:wither_skull"].clone()).unwrap();
+        models.families.insert(skull.type_name.clone(), family);
+        let mut schema = models.schemas.remove("minecraft:pig").unwrap();
+        schema.accessors.insert("DATA_DANGEROUS".into(), [19, 0]);
+        models.schemas.insert(skull.type_name.clone(), schema);
+        let mut content = Content::test_cube();
+        for (name, layer) in [
+            // `presentation::texture` normalizes a name to `minecraft:<path without textures/ and
+            // .png>`; the record itself keeps the family material's vanilla spelling.
+            ("minecraft:entity/wither/wither", 3),
+            ("minecraft:entity/wither/wither_invulnerable", 4),
+        ] {
+            content.insert_test_texture(
+                name,
+                TextureRegion {
+                    uv: [0., 0., 1., 1.],
+                    layer,
+                    width: 64,
+                    height: 32,
+                },
+            );
+        }
+        let plain = material(&Store::default(), &models, &skull, &content, 0).unwrap();
+        assert_eq!(plain.report.entity_id, skull.handle.network_id);
+        assert_eq!(plain.report.entity_type, "minecraft:wither_skull");
+        assert_eq!(plain.report.rig, "minecraft:wither_skull#renderer/model");
+        assert_eq!(
+            plain.report.texture,
+            "minecraft:textures/entity/wither/wither.png"
+        );
+        assert_eq!(plain.report.texture_layer, 3);
+        skull.metadata.insert(19, Metadata::Bool(true));
+        let dangerous = material(&Store::default(), &models, &skull, &content, 0).unwrap();
+        assert_eq!(
+            dangerous.report.texture,
+            "minecraft:textures/entity/wither/wither_invulnerable.png"
+        );
+        assert_eq!(dangerous.report.texture_layer, 4);
+        // A captured frame carries the record; extraction never materializes it.
+        let mut stats = PresentationStats {
+            reported: {
+                let mut reported = ReportedBindings::default();
+                reported.push(&plain.report);
+                reported
+            },
+            ..Default::default()
+        };
+        let presented = stats.summarized(&DynamicGeometry::default());
+        assert_eq!(presented.entities, vec![(*plain.report).clone()]);
+        // The report is bounded: the 65th entity of a frame is dropped, not allocated.
+        for _ in 0..MAX_REPORTED_ENTITIES + 4 {
+            stats.reported.push(&dangerous.report);
+        }
+        let presented = stats.summarized(&DynamicGeometry::default());
+        assert_eq!(presented.entities.len(), MAX_REPORTED_ENTITIES);
+        assert_eq!(
+            presented.entities[MAX_REPORTED_ENTITIES - 1].texture_layer,
+            4
+        );
     }
 
     #[test]
