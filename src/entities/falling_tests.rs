@@ -176,7 +176,6 @@ fn falling_block_no_gravity_keeps_air_drag_without_gravity() {
 }
 
 #[test]
-#[ignore = "CLIENT-FALLING-BLOCK-PREDICTION-NO-MOTION-SPAN: filed red fence, no motion span is registered for a predicted fall"]
 fn falling_block_prediction_tracks_horizontal_query_padding_without_accumulating_spans() {
     let (mut store, world, content) = fixture();
     store.get_mut(41).unwrap().velocity = [0.2, 0., 0.];
@@ -188,4 +187,48 @@ fn falling_block_prediction_tracks_horizontal_query_padding_without_accumulating
         assert_eq!(store.motion_spans.get(&1), Some(&1));
         assert_eq!(store.get(41).unwrap().position[0], 8.5);
     }
+}
+
+/// A horizontal packet move before the first tick registers a span of its own (the received
+/// interpolation, `lerp_duration` 3); the block's first predicted tick replaces both the span and
+/// its registration, so the store never counts two spans for one body.
+#[test]
+fn falling_block_tick_releases_the_packet_spans_registration() {
+    let (mut store, world, content) = fixture();
+    let mut packet = crate::protocol::Writer::default();
+    packet.var(41);
+    packet.var(0);
+    for delta in [-8192_i16, 0, 0] {
+        packet.0.extend(delta.to_be_bytes());
+    }
+    store
+        .apply(
+            crate::protocol::packet_ids::play::clientbound::MOVE_ENTITY_POS,
+            &mut crate::protocol::Reader::new(&packet.0),
+            &content,
+            0,
+        )
+        .unwrap();
+    assert!(!store.motion_spans.is_empty(), "the packet move registers a span");
+    let registered = store.motion_spans.clone();
+    for tick in 1..=5 {
+        store
+            .tick_presentation(tick, false, &world, &content, 0)
+            .unwrap();
+        assert!(
+            store.motion_spans.len() <= 1,
+            "tick {tick} left {} spans: {:?}",
+            store.motion_spans.len(),
+            store.motion_spans
+        );
+    }
+    // The block falls straight down here, so its own predicted ticks register no span: whatever
+    // is left is the packet move's stale registration, which the first predicted tick must have
+    // released. `len() <= 1` above cannot see it - the leak leaves exactly one entry - so the
+    // bounds are checked by key: a count-bounded fence passes with the release removed.
+    assert!(
+        store.motion_spans.is_empty(),
+        "the packet move's span {registered:?} was never released: {:?}",
+        store.motion_spans
+    );
 }

@@ -25,6 +25,15 @@ mod item_bars;
 
 const NODE_LIMIT: usize = 512;
 const TEXT_LIMIT: usize = 65536;
+/// `KRASNOKAMEN_UI_POINTER_TRACE=1` prints one line per UI pointer press/release with the
+/// resolved node, the drag state and why a release did not issue a slot click. The
+/// `creative_move_persists` scene used it to decide between "the release's hover lookup
+/// missed" and "the release never arrived" (CLIENT-CREATIVE-PLACEMENT-DROPPED).
+fn pointer_trace_enabled() -> bool {
+    static ENABLED: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("KRASNOKAMEN_UI_POINTER_TRACE").is_some());
+    *ENABLED
+}
 #[derive(Clone, Debug)]
 pub enum ClipboardRequest {
     Get,
@@ -2184,6 +2193,23 @@ impl UiState {
                     None
                 });
                 self.update_bundle_hover(bundle, inventory, effects);
+                if pointer_trace_enabled() {
+                    let node = target
+                        .as_ref()
+                        .map(|(id, action, enabled)| format!("{id} {action:?} enabled={enabled}"))
+                        .unwrap_or_else(|| "none".into());
+                    eprintln!(
+                        "ui_pointer phase={phase:?} at=({x},{y}) pointer=({},{}) screen={:?} node=[{node}] drag={:?} origin={:?} carrying={} cursor={:?} menu={}",
+                        self.pointer[0],
+                        self.pointer[1],
+                        self.screen,
+                        self.drag,
+                        self.drag_origin,
+                        self.drag_carrying,
+                        inventory.cursor.as_ref().map(|stack| (stack.id, stack.count)),
+                        inventory.menu().id,
+                    );
+                }
                 match phase {
                     PointerPhase::Down => {
                         let previous_click = self.last_slot_click.take();
@@ -2415,6 +2441,12 @@ impl UiState {
                                         mode: ClickMode::QuickCraft,
                                     });
                                 }
+                                if pointer_trace_enabled() {
+                                    eprintln!(
+                                        "ui_pointer_release quick_craft slots={:?} origin={:?} carrying={}",
+                                        self.drag_slots, self.drag_origin, self.drag_carrying
+                                    );
+                                }
                                 effects.commands.push(UiCommand::InventoryGesture(gesture));
                             } else if self.drag_carrying {
                                 let layout = super::layout::Layout::menu(inventory.menu())?;
@@ -2446,6 +2478,12 @@ impl UiState {
                                     } else {
                                         ClickMode::Pickup
                                     };
+                                    if pointer_trace_enabled() {
+                                        eprintln!(
+                                            "ui_pointer_release target=slot/{slot} mode={mode:?} origin={:?}",
+                                            self.drag_origin
+                                        );
+                                    }
                                     self.execute_inner(
                                         UiIntent::ClickSlot {
                                             context: fence,
@@ -2457,8 +2495,23 @@ impl UiState {
                                         content,
                                         effects,
                                     )?;
+                                } else if pointer_trace_enabled() {
+                                    eprintln!(
+                                        "ui_pointer_release target=none origin={:?} pointer=({},{}) node={:?}",
+                                        self.drag_origin,
+                                        self.pointer[0],
+                                        self.pointer[1],
+                                        target.as_ref().map(|(id, action, enabled)| format!(
+                                            "{id} {action:?} enabled={enabled}"
+                                        )),
+                                    );
                                 }
                             }
+                        } else if pointer_trace_enabled() {
+                            eprintln!(
+                                "ui_pointer_release target=none bulk={bulk} same_menu={same_menu} same_cursor={same_cursor} origin={:?} drag={:?}",
+                                self.drag_origin, self.drag
+                            );
                         }
                         self.slider_drag = None;
                         self.drag = None;

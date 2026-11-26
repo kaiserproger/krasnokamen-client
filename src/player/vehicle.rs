@@ -1897,3 +1897,211 @@ fn mount_jump_boost(e: &crate::entities::Entity, content: &Content, _tick: u64) 
     Ok(0.)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mounted_climb_limits_fall_but_never_inherits_player_sneak_suppression() {
+        let mut velocity = [0.4, -0.8, -0.3];
+        let mut fall_distance = 8.;
+        clamp_mount_climb(&mut velocity, &mut fall_distance);
+        assert_eq!(
+            velocity,
+            [f64::from(0.15f32), -f64::from(0.15f32), -f64::from(0.15f32)]
+        );
+        assert_eq!(fall_distance, 0.);
+        velocity[1] = 0.5;
+        clamp_mount_climb(&mut velocity, &mut fall_distance);
+        assert_eq!(velocity[1], 0.5);
+    }
+
+    #[test]
+    fn ridden_float_threshold_is_strict_and_escape_probe_preserves_tick_start_height() {
+        let mut velocity = [0.1, -0.02, 0.2];
+        ridden_buoyancy(&mut velocity, 0.4, 0.4, true);
+        assert_eq!(velocity[1], -0.02);
+        ridden_buoyancy(&mut velocity, 0.4000001, 0.4, false);
+        assert_eq!(velocity[1], -0.02);
+        ridden_buoyancy(&mut velocity, 0.4000001, 0.4, true);
+        assert_eq!(velocity[1], -0.02 + f64::from(0.04f32));
+        let escape = fluid_escape_offset(velocity, 2.2, 2.);
+        assert_eq!(
+            escape,
+            [0.1, velocity[1] + f64::from(0.6f32) - 2.2 + 2., 0.2]
+        );
+    }
+    #[test]
+    fn boat_fluid_box_keeps_exposed_passenger_and_restores_submerged_body() {
+        let passenger = Bounds::new([-0.3, 0.2, -0.3, 0.3, 1.8, 0.3]).deflated(0.001);
+        let mut boat = Bounds::new([-0.7, 0., -0.7, 0.7, 0.6, 0.7]);
+        let exposed = passenger_fluid_box(passenger, boat, false).unwrap();
+        assert_eq!(exposed.min, [passenger.min[0], 0.6, passenger.min[2]]);
+        assert_eq!(exposed.max, passenger.max);
+        assert_eq!(passenger_fluid_box(passenger, boat, true), Some(passenger));
+        boat.max[1] = passenger.max[1];
+        assert_eq!(passenger_fluid_box(passenger, boat, false), None);
+        boat.max[1] = passenger.min[1] - 0.1;
+        assert_eq!(passenger_fluid_box(passenger, boat, false), Some(passenger));
+    }
+    #[test]
+    fn camel_seat_pose_transitions_are_continuous_at_both_stages() {
+        let seated_height = 2.375f32 - 1.43;
+        let seated = camel_seat_height(seated_height, true, true, 40);
+        let standing = camel_seat_height(2.375, true, false, 52);
+        assert!((camel_seat_height(seated_height, true, true, 0) - standing).abs() < 1e-6);
+        assert!((camel_seat_height(2.375, true, false, 0) - seated).abs() < 1e-6);
+        for first in [false, true] {
+            let split = if first { 24 } else { 32 };
+            let before = camel_seat_height(2.375, first, false, split - 1);
+            let at = camel_seat_height(2.375, first, false, split);
+            let after = camel_seat_height(2.375, first, false, split + 1);
+            assert!(before < at && at < after);
+        }
+    }
+    fn prediction() -> VehiclePrediction {
+        VehiclePrediction {
+            handle: Handle {
+                network_id: 4,
+                generation: 2,
+            },
+            position: [0.; 3],
+            velocity: [0.; 3],
+            yaw: 0.,
+            pitch: 0.,
+            grounded: true,
+            fall_distance: 0.,
+            stuck_multiplier: [0.; 3],
+            last_movement: None,
+            inside_block_state: collision::InsideBlockState::default(),
+            wire_position: [0.; 3],
+            wire_velocity: [0.; 3],
+            wire_yaw: 0.,
+            wire_pitch: 0.,
+            delta_rotation: 0.,
+            last_y_delta: 0.,
+            status: BoatStatus::Air,
+            riding_jump_ticks: 0,
+            riding_jump_scale: 0.,
+            pending_jump: 0.,
+            dash_cooldown: 0,
+            was_dashing: false,
+            allow_stand_sliding: false,
+            stand_animation: 0.,
+            stand_animation_old: 0.,
+            boost_total: 0,
+            boost_ticks: 0,
+            boosting: false,
+        }
+    }
+    #[test]
+    fn mount_jump_release_is_once_and_quantized() {
+        let mut v = prediction();
+        let jump = HeldInput {
+            flags: 16,
+            ..HeldInput::default()
+        };
+        let empty = HeldInput::default();
+        assert_eq!(v.charge_jump(jump, empty), None);
+        for _ in 0..9 {
+            assert_eq!(v.charge_jump(jump, jump), None);
+        }
+        assert_eq!(v.charge_jump(empty, jump), Some(90));
+        assert_eq!(v.pending_jump, 1.);
+        assert_eq!(v.charge_jump(empty, empty), None);
+    }
+    #[test]
+    fn controlled_pig_boost_expires_and_does_not_restart_without_server_change() {
+        let mut v = prediction();
+        assert!(v.boost(140) > 1.);
+        for _ in 0..142 {
+            v.boost(140);
+        }
+        assert_eq!(v.boost(140), 1.);
+        assert_eq!(v.boost(0), 1.);
+        assert!(v.boost(141) > 1.);
+    }
+    /// A world whose chunk `[0, 0]` is held (all air) and whose every other column — the
+    /// quarantined side the client does not hold — is unheld.
+    fn unheld_border_world() -> World {
+        use crate::protocol::world::{
+            Chunk, Palette, Section, SurfaceHeightmap, empty_block_entities,
+        };
+        let palette = |size| Palette {
+            bits: 0,
+            values: vec![0],
+            words: Vec::new(),
+            size,
+        };
+        let mut world = World::new(0, 16);
+        world
+            .insert(
+                [0, 0],
+                Chunk {
+                    sections: vec![Arc::new(Section {
+                        blocks: palette(4096),
+                        biomes: palette(64),
+                        non_empty_block_count: 0,
+                    })],
+                    sky: BTreeMap::new(),
+                    block: BTreeMap::new(),
+                    block_entities: empty_block_entities(),
+                    surface_heightmap: Arc::new(SurfaceHeightmap::new(16).unwrap()),
+                    surface_heightmap_received: false,
+                },
+            )
+            .unwrap();
+        world
+    }
+
+    /// A boat beside a column the client does not hold reads that column as one solid cube
+    /// instead of aborting the whole prediction (`unloaded_boat_water`/`unloaded_boat_ground`):
+    /// the water and ground scans expand by `ceil`, so a boat on the border samples it.
+    #[test]
+    fn boat_status_resolves_an_unheld_column_as_solid_ground() {
+        let world = unheld_border_world();
+        let content = Content::test_cube();
+        let mut player = Player::new();
+        // x 14.5..17.5 straddles the border of chunk [0, 0]; x = 16 is unheld.
+        let boat = Bounds::new([14.5, 1., -0.7, 17.5, 1.6, 0.7]);
+        let (status, _, friction) = player.boat_status(&world, &content, boat).unwrap();
+        assert_eq!(status, BoatStatus::Land);
+        assert!((friction - UNHELD_FRICTION).abs() < 1e-6, "{friction}");
+    }
+
+    /// A mount whose own column is unheld keeps its predicted horizontal step: the underfoot
+    /// and current cells are solid with vanilla's default friction/speed factor, not an error.
+    #[test]
+    fn finish_move_keeps_the_step_over_an_unheld_column() {
+        let world = unheld_border_world();
+        let content = Content::test_cube();
+        let mut v = prediction();
+        v.position = [16.5, 1.2, 0.5];
+        v.velocity = [0.2, -0.2, 0.3];
+        finish_move(
+            &mut v,
+            [0.2, -0.2, 0.3],
+            [0.2, -0.2, 0.3],
+            &world,
+            &content,
+            true,
+            0.,
+        )
+        .unwrap();
+        assert!((v.position[0] - 16.7).abs() < 1e-12);
+        assert!((v.position[1] - 1.0).abs() < 1e-12);
+        assert!((v.position[2] - 0.8).abs() < 1e-12);
+        assert_eq!(v.velocity, [0.2, -0.2, 0.3]);
+    }
+
+    #[test]
+    fn minecart_is_server_interpolated_not_boat_predicted() {
+        assert_eq!(
+            kind("net.minecraft.world.entity.vehicle.minecart.Minecart"),
+            Kind::Server
+        );
+        assert_eq!(
+            kind("net.minecraft.world.entity.vehicle.boat.Raft"),
+            Kind::Boat
+        );
+    }
+}
