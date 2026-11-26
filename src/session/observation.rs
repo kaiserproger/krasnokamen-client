@@ -86,6 +86,10 @@ impl Session {
             "spawn_meshes_presented": presented,
         });
         value["inputs"] = json!({"held": self.keys});
+        // CLIENT-HELD-DROP-KEY-DOUBLE-DROP: the serverbound view of the drop path, which
+        // `minecraft_observe` publishes. Monotonic for the session; a scene diffs it around
+        // one physical press (the dropped item entity and `packet_counts` cannot show it).
+        value["sent_actions"] = self.sent_actions_value();
         // The permission level the server granted this player: an operator's `@s` selector resolves
         // only when the client knows its own level, and a scene can assert the value it received
         // (COMMAND-SELECTOR-PERMISSION-SYNC). `null` until the join/permission packet arrives.
