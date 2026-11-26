@@ -105,6 +105,11 @@ pub struct LayerGeometry {
     pub quads: usize,
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// FNV-1a over every vertex's UV corner in the layer's index order, each component quantized
+    /// to 1/65535. A rig's silhouette can be identical while its atlas rects are not (the
+    /// pufferfish fins of MODEL-OPUS-9), so a scene needs the sampled UVs, not only the bounds.
+    /// Built with the bounds, i.e. once per captured frame.
+    pub uv_digest: u64,
 }
 
 /// The cheap half of the summary: how many indices each material gained in `[base, end)`. It is
@@ -132,6 +137,11 @@ pub(crate) fn material_totals(
 /// block-entity pass appends later and is not included. Keyed by the material enum and the texture
 /// layer, never by a formatted string: the per-index loop runs on capture, and a `format!` there
 /// was the hot-path cost the review found.
+/// One UV component in 1/65535 units, so the digest is independent of float noise.
+fn quantized_uv(value: f32) -> u16 {
+    (value.clamp(0., 1.) * 65_535.).round() as u16
+}
+
 pub(crate) fn summarize_layers(
     geometry: &DynamicGeometry,
     bases: &[usize; EntityMaterial::COUNT],
@@ -157,11 +167,19 @@ pub(crate) fn summarize_layers(
                     quads: 0,
                     min: [f32::INFINITY; 3],
                     max: [f32::NEG_INFINITY; 3],
+                    // FNV-1a offset basis.
+                    uv_digest: 0xcbf2_9ce4_8422_2325,
                 });
             entry.indices += 1;
             for axis in 0..3 {
                 entry.min[axis] = entry.min[axis].min(vertex.position[axis]);
                 entry.max[axis] = entry.max[axis].max(vertex.position[axis]);
+            }
+            for corner in vertex.uv {
+                for byte in quantized_uv(corner).to_le_bytes() {
+                    entry.uv_digest ^= u64::from(byte);
+                    entry.uv_digest = entry.uv_digest.wrapping_mul(0x0000_0100_0000_01b3);
+                }
             }
         }
     }
@@ -3797,6 +3815,44 @@ pub(super) fn pot_side_texture(decorations: Option<&Value>, side: &str) -> Strin
 mod tests {
     use super::super::animation_tests::fixture;
     use super::*;
+
+    #[test]
+    fn layer_uv_digest_follows_the_sampled_atlas_rects() {
+        use crate::api::{DynamicGeometry, EntityMaterial, Vertex};
+        let vertex = |uv: [f32; 2]| Vertex {
+            position: [0.; 3],
+            color: [1.; 3],
+            uv,
+            overlay_uv: [0.; 2],
+            overlay_tint: [1.; 3],
+            alpha: 1.,
+            texture_layer: 3,
+            light: [15.; 2],
+            normal: [0.; 3],
+        };
+        let mut geometry = DynamicGeometry::default();
+        for uv in [[0., 0.], [1., 0.], [1., 1.], [0., 0.], [0., 0.], [1., 1.]] {
+            geometry.vertices.push(vertex(uv));
+        }
+        geometry.indices[EntityMaterial::EntityCutout as usize].extend([0, 1, 2, 3, 4, 5]);
+        let bases = [0; EntityMaterial::COUNT];
+        let ends = std::array::from_fn(|material| geometry.indices[material].len());
+        let (_, layers) = summarize_layers(&geometry, &bases, &ends);
+        let digest = layers[0].uv_digest;
+        assert_ne!(digest, 0, "the digest covers the sampled UVs");
+        // A different atlas rect for one corner moves the digest (the pufferfish fin's own
+        // observable), and the geometry itself is untouched.
+        geometry.vertices[2].uv = [0.5, 1.0];
+        let (_, moved) = summarize_layers(&geometry, &bases, &ends);
+        assert_ne!(moved[0].uv_digest, digest);
+        // A sub-quantum float nudge does not: the digest is quantized, not a float bit pattern.
+        geometry.vertices[2].uv = [0.5 + 1e-6, 1.0];
+        let (_, nudged) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(nudged[0].uv_digest, moved[0].uv_digest);
+        // The same frame twice agrees.
+        let (_, again) = summarize_layers(&geometry, &bases, &ends);
+        assert_eq!(again[0].uv_digest, nudged[0].uv_digest);
+    }
 
     #[test]
     fn layer_summary_counts_per_material_layer_and_tracks_positions() {
