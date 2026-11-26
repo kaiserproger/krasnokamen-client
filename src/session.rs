@@ -412,6 +412,10 @@ impl Session {
     pub(crate) fn game_time(&self) -> i64 {
         self.environment.game_time()
     }
+    /// Vanilla `Screen.hasControlDown`, as `InputIntent::Control` records it.
+    pub(crate) fn control_down(&self) -> bool {
+        self.control_down
+    }
     pub fn screen(&self) -> &'static str {
         if let Some(ui) = &self.ui {
             match ui.screen() {

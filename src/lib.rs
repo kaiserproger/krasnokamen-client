@@ -94,6 +94,22 @@ fn toggle_fullscreen_key(session: &mut Session, code: KeyCode, pressed: bool) ->
     true
 }
 
+/// Forwards the window's Ctrl state to the session unless an automation/MCP
+/// controller owns it.
+///
+/// The drop key reads this state as vanilla's `Screen.hasControlDown`
+/// (`player.drop(Screen.hasControlDown())`), so a human modifier change while a
+/// controller drives the client would silently turn that owner's one-item drop —
+/// `minecraft_drop_selected_item` included — into a whole-stack drop.
+fn forward_window_control(session: &mut Session, down: bool, controller_owned: bool) {
+    if controller_owned {
+        return;
+    }
+    if let Err(error) = session.input(InputIntent::Control { down }) {
+        eprintln!("input: {error}");
+    }
+}
+
 fn native_item_key(
     bindings: &controls::Bindings,
     input: controls::Binding,
@@ -610,6 +626,12 @@ impl App {
         }
         if old_screen != self.session.screen() {
             self.release("screen_transition");
+            // `ReleaseAll` cleared the session's Ctrl like any held key, while the
+            // OS modifier did not change: restore the live state `hasControlDown`
+            // reads so Ctrl survives an E/E screen round trip.
+            if self.focused {
+                forward_window_control(&mut self.session, self.native_modifiers.control, false);
+            }
         } else if !defer_publication {
             self.publish_session();
         }
@@ -1513,9 +1535,11 @@ impl ApplicationHandler for App {
                 self.shift_held = state.shift_key();
                 // `Screen.hasControlDown` for gameplay keys that carry no UI intent:
                 // the session's drop handler reads it, never the App's copy.
-                let _ = self.session.input(InputIntent::Control {
-                    down: state.control_key(),
-                });
+                let controller_owned = self
+                    .automation
+                    .as_ref()
+                    .is_some_and(|server| server.controller_label().is_some());
+                forward_window_control(&mut self.session, state.control_key(), controller_owned);
             }
             WindowEvent::Ime(ime) if self.focused && self.session.text_field_focused() => match ime
             {
@@ -1902,7 +1926,15 @@ impl ApplicationHandler for App {
         if let (Some(server), Some(window)) = (&self.automation, &self.window) {
             let revision = server.controller_revision();
             if revision != self.controller_revision {
-                let title = match server.controller_label() {
+                let label = server.controller_label();
+                let first_poll = self.controller_revision == u64::MAX;
+                if label.is_none() && !first_poll {
+                    // The controller released the session, so the window's Ctrl
+                    // changes reach it again: restore the live physical state the
+                    // gate withheld while that owner held input.
+                    forward_window_control(&mut self.session, self.native_modifiers.control, false);
+                }
+                let title = match label {
                     Some(label) => format!("Krasnokamen Native Client — Controller: {label}"),
                     None => "Krasnokamen Native Client — AUTOMATION ENABLED (no controller)".into(),
                 };
@@ -2087,5 +2119,60 @@ mod window_input_pacing_tests {
         );
         assert_eq!(first.len(), 19, "yyyy-MM-dd_HH.mm.ss");
         assert_eq!(first.as_bytes()[10], b'_');
+    }
+
+    /// A screen transition runs `ReleaseAll`, which clears the session's Ctrl like
+    /// any held key, while the OS modifier did not change. `manual` restores the
+    /// live physical state so Ctrl held across an E/E inventory round trip still
+    /// reaches the drop key (`Screen.hasControlDown`).
+    #[test]
+    fn ctrl_held_across_an_inventory_round_trip_reaches_the_drop_key() {
+        let options = Options {
+            automation: false,
+            bind: "127.0.0.1:0".parse().unwrap(),
+            artifacts: std::env::temp_dir(),
+            headless: Some(true),
+            runtime_dir: std::env::temp_dir(),
+            profile: "fixture".into(),
+            server: None,
+            direct_join: false,
+            username: None,
+            width: 1280,
+            height: 720,
+            fullscreen: false,
+        };
+        let mut app = App::new(options, Arc::new(|| {})).unwrap();
+        let mut content = crate::protocol::content::Content::test_cube();
+        content.creative_tabs_report = Arc::from(br#"{"tabs":[]}"#.as_slice());
+        content.insert_test_font("minecraft:default", &json!({"providers":[]}));
+        content.insert_test_resource("assets/minecraft/lang/en_us.json", b"{}");
+        app.session.ui = Some(crate::ui::UiState::new_state(&content).unwrap());
+        app.session.content = Some(content);
+        app.session.phase = "play".into();
+        app.focused = true;
+        app.native_modifiers.control = true;
+        forward_window_control(&mut app.session, true, false);
+        assert!(
+            app.session.control_down(),
+            "Ctrl is forwarded with no owner"
+        );
+        app.manual(InputIntent::Key {
+            key: "inventory".into(),
+            pressed: true,
+        });
+        assert_eq!(app.session.screen(), "inventory");
+        assert!(
+            app.session.control_down(),
+            "opening the inventory must not forget the held Ctrl"
+        );
+        app.manual(InputIntent::Key {
+            key: "inventory".into(),
+            pressed: true,
+        });
+        assert_eq!(app.session.screen(), "game");
+        assert!(
+            app.session.control_down(),
+            "Ctrl survives the E/E screen round trip"
+        );
     }
 }

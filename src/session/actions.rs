@@ -190,6 +190,9 @@ impl Session {
                             };
                             self.execute_ui(intent)?;
                         }
+                        // With a container screen open vanilla gives these keys to
+                        // the screen; `Player::execute` refuses them before any
+                        // packet with `gameplay_screen_blocked`.
                         "drop" if self.phase == "play" => {
                             // Vanilla `Minecraft.handleKeybinds` calls
                             // `player.drop(Screen.hasControlDown())`: Ctrl held means the
@@ -2613,20 +2616,22 @@ mod item_key_tests {
         );
     }
 
+    /// The drop ordinals actually put on the wire by one tick window.
+    fn dropped(window: &[(i32, Vec<u8>)]) -> Vec<i32> {
+        window
+            .iter()
+            .filter(|(id, _)| *id == sb::PLAYER_ACTION)
+            .map(|(_, body)| Reader::new(body).var().unwrap())
+            .filter(|ordinal| matches!(ordinal, 4 | 5))
+            .collect()
+    }
+
     /// The world-level drop key consults Ctrl like vanilla's
     /// `player.drop(Screen.hasControlDown())`: one press sends ordinal 3 (drop the
     /// stack) while Ctrl is held and 4 (drop one item) without it. Both are read
     /// from the PLAYER_ACTION body the real input path puts on the wire.
     #[test]
     fn control_held_drop_sends_the_whole_stack_ordinal() {
-        fn dropped(window: &[(i32, Vec<u8>)]) -> Vec<i32> {
-            window
-                .iter()
-                .filter(|(id, _)| *id == sb::PLAYER_ACTION)
-                .map(|(_, body)| Reader::new(body).var().unwrap())
-                .filter(|ordinal| matches!(ordinal, 4 | 5))
-                .collect()
-        }
         let (mut session, frames, _stop) = session_with_peer();
         press(&mut session, "drop", true);
         press(&mut session, "drop", false);
@@ -2653,6 +2658,37 @@ mod item_key_tests {
             dropped(&tick_window(&frames)),
             vec![5],
             "releasing Ctrl returns to one item per press"
+        );
+    }
+
+    /// A window Ctrl change is human input, but while an automation/MCP
+    /// controller owns the session it must not reach the drop handler: the
+    /// owner's documented one-item drop (`minecraft_drop_selected_item` calls
+    /// `player.drop(false)`) would silently become a whole-stack drop. Once the
+    /// controller lets go, the same live modifier reaches the session again.
+    #[test]
+    fn controller_owned_window_control_change_keeps_the_owner_drop_ordinal() {
+        let (mut session, frames, _stop) = session_with_peer();
+        crate::forward_window_control(&mut session, true, true);
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![5],
+            "an owner keeps its one-item drop while the human holds Ctrl"
+        );
+        // The human releases Ctrl and presses it again after the controller let
+        // go; that fresh change is forwarded like any manual input.
+        crate::forward_window_control(&mut session, false, true);
+        crate::forward_window_control(&mut session, true, false);
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![4],
+            "with no owner the window Ctrl reaches the drop key again"
         );
     }
 
@@ -2685,6 +2721,37 @@ mod item_key_tests {
             count_id(&repeated, sb::PICK_ITEM_FROM_BLOCK),
             1,
             "the repeat event is a second pick, the press itself was the first: {repeated:?}"
+        );
+    }
+
+    /// Vanilla sends nothing to the world while a container screen owns the
+    /// keyboard (`Minecraft.handleKeybinds` does not run for screen keys), and the
+    /// automation seam is no exception: with the inventory screen open the drop,
+    /// offhand-swap and pick keys are refused with `gameplay_screen_blocked` by
+    /// the shared `Player::execute` guard (the same check `use_item_on` repeats)
+    /// and put no packet on the wire.
+    #[test]
+    fn drop_swap_and_pick_refuse_while_a_screen_is_open() {
+        let (mut session, frames, _stop) = session_with_peer();
+        session.inventory.open_inventory().unwrap();
+        for key in ["drop", "swap_offhand", "pick"] {
+            let error = session
+                .input(InputIntent::Key {
+                    key: key.into(),
+                    pressed: true,
+                })
+                .expect_err("a gameplay key with an open screen must be refused");
+            assert_eq!(
+                error, "gameplay_screen_blocked",
+                "{key} with an open screen"
+            );
+        }
+        session.tick_after_events(true);
+        let window = tick_window(&frames);
+        assert_eq!(
+            count_id(&window, sb::PLAYER_ACTION) + count_id(&window, sb::PICK_ITEM_FROM_BLOCK),
+            0,
+            "a refused gameplay key sends no world action: {window:?}"
         );
     }
 

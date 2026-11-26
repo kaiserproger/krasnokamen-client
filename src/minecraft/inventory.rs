@@ -463,6 +463,14 @@ pub(super) fn start(
         }
         "minecraft_drop_selected_item" => {
             require_play(session)?;
+            // The drop key consults the window's Ctrl state, and with Ctrl down the
+            // same press discards the whole selected stack. This tool's contract is
+            // one documented debit of `count`, so a held Ctrl is refused loudly
+            // instead of silently over-dropping (`Wait::Drop` accepts any debit of
+            // at least `count`).
+            if session.control_down() {
+                return Err("control_held_drop_would_drop_stack".into());
+            }
             let item = text(args, "item_id")?.to_owned();
             let count = integer(args, "count", 1, 64)?;
             if !matches(selected(session)?, content(session)?, &item, count)? {
@@ -786,6 +794,38 @@ mod equipment_component_tests {
         assert_eq!(
             read_components(&session, &invalid).unwrap_err(),
             "stack not observed"
+        );
+    }
+}
+
+#[cfg(test)]
+mod drop_selected_item_tests {
+    use super::*;
+
+    /// The tool documents one item (`player.drop(false)`) and `Wait::Drop` confirms
+    /// any debit of at least `count`, so a Ctrl state that would turn the same key
+    /// into a whole-stack drop must be refused before the key is pressed.
+    #[test]
+    fn control_down_refuses_the_documented_one_item_drop() {
+        let mut session = Session::new_mode("drop-selected-control-test".into(), false);
+        session.phase = "play".into();
+        session.content = Some(Content::test_cube());
+        let args = json!({"item_id":"minecraft:stone","count":1});
+        session.input(InputIntent::Control { down: true }).unwrap();
+        assert_eq!(
+            start(&mut session, "minecraft_drop_selected_item", &args)
+                .err()
+                .expect("a held Ctrl must refuse before the drop key is pressed"),
+            "control_held_drop_would_drop_stack"
+        );
+        // Without Ctrl the guard passes and the drop proceeds to the received
+        // inventory facts this focused test does not seed.
+        session.input(InputIntent::Control { down: false }).unwrap();
+        assert_eq!(
+            start(&mut session, "minecraft_drop_selected_item", &args)
+                .err()
+                .expect("without Ctrl the request reaches the inventory facts"),
+            "selected item does not match drop request"
         );
     }
 }

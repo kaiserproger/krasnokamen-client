@@ -1635,7 +1635,7 @@
  },
  {
   "name": "minecraft_drop_selected_item",
-  "description": "Drop an exact selected stack and wait for its confirmed inventory debit and visible item entity.",
+  "description": "Drop an exact selected stack and wait for its confirmed inventory debit and visible item entity. Refused with control_held_drop_would_drop_stack while Ctrl is down, because the drop key would then discard the whole selected stack.",
   "inputSchema": {
    "type": "object",
    "properties": {
