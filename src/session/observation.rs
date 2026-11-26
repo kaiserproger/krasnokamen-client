@@ -413,11 +413,10 @@ impl Session {
         json!({"item_id":content.and_then(|content| content.item_names.get(&stack.id)),"count":stack.count,"name":name,
             "damage":stack.component("minecraft:damage").and_then(Value::as_i64).unwrap_or(0),"max_damage":stack.component("minecraft:max_damage").and_then(Value::as_i64).unwrap_or(0),"foil":foil,"enchantments":enchantments,"origin":"server_observed"})
     }
-    /// PLAYER_ACTION ordinals this session actually wrote, by wire ordinal, plus the two drop
-    /// kinds vanilla distinguishes (4 the whole stack, 5 one item; `write_action` sends
-    /// `action + 1`). Monotonic for the session: a scene diffs it around one physical press, which
-    /// is the only honest view of the serverbound drop path
-    /// (CLIENT-HELD-DROP-KEY-DOUBLE-DROP).
+    /// PLAYER_ACTION ordinals this session handed to the network writer at flush, by wire ordinal,
+    /// plus the two drop kinds vanilla distinguishes (4 the whole stack, 5 one item;
+    /// `write_action` sends `action + 1`). Monotonic for the session: a scene diffs it around one
+    /// physical press (CLIENT-HELD-DROP-KEY-DOUBLE-DROP).
     pub(crate) fn sent_actions_value(&self) -> Value {
         let by_ordinal: std::collections::BTreeMap<String, u64> = self
             .sent_player_actions
@@ -441,7 +440,7 @@ impl Session {
                 "roll_deg":self.scene.roll_deg,"position":self.scene.camera_position,
                 "motion":self.player.visual_motion_observation(),"block_motions":self.block_motion.len()},
             "inputs":{"held":self.keys},"screen":self.screen(),"breaking":self.player.breaking_observation(),"using":self.player.using_observation(self.client_tick),"events":self.events,
-            "presentation_available":self.presentation,"packets":{"counts":self.packet_counts,"unsupported_presentation":self.ignored_presentation,"sent_actions":self.sent_actions_value()},"audio":self.audio.as_ref().map(Audio::observation),"terrain":self.terrain.as_ref().map(Terrain::metrics),"movement_blocked":self.player.movement_blocked,
+            "presentation_available":self.presentation,"packets":{"counts":self.packet_counts,"unsupported_presentation":self.ignored_presentation},"audio":self.audio.as_ref().map(Audio::observation),"terrain":self.terrain.as_ref().map(Terrain::metrics),"movement_blocked":self.player.movement_blocked,
             "far_terrain":self.far.metrics(),
             "corrections":self.player.corrections,"last_correction_distance":self.player.last_correction_distance,"state_version":self.state_version});
         self.observation_envelope(data, truncated)
