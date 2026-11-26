@@ -210,6 +210,7 @@ fn falling_block_tick_releases_the_packet_spans_registration() {
         )
         .unwrap();
     assert!(!store.motion_spans.is_empty(), "the packet move registers a span");
+    let registered = store.motion_spans.clone();
     for tick in 1..=5 {
         store
             .tick_presentation(tick, false, &world, &content, 0)
@@ -221,4 +222,13 @@ fn falling_block_tick_releases_the_packet_spans_registration() {
             store.motion_spans
         );
     }
+    // The block falls straight down here, so its own predicted ticks register no span: whatever
+    // is left is the packet move's stale registration, which the first predicted tick must have
+    // released. `len() <= 1` above cannot see it - the leak leaves exactly one entry - so the
+    // bounds are checked by key: a count-bounded fence passes with the release removed.
+    assert!(
+        store.motion_spans.is_empty(),
+        "the packet move's span {registered:?} was never released: {:?}",
+        store.motion_spans
+    );
 }
