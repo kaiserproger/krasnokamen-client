@@ -946,6 +946,7 @@ fn rc2_received_sleep_pose_rotates_rig_horizontally() {
         style: presentation::RootStyle::Living,
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     models.poses.insert(2, "SLEEPING".into());
     models
@@ -1141,6 +1142,7 @@ fn seat_attachment_fixture() -> Store {
             style: presentation::RootStyle::Object,
             layers: None,
             anger: None,
+            report: Default::default(),
         }))
     };
     rider.type_name = "minecraft:villager".into();
@@ -1554,6 +1556,7 @@ fn animation_hurt_flash_is_emitted_and_expires_on_real_rig_vertices() {
         style: presentation::RootStyle::Living,
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     entity.damage_tick = Some(10);
     let mut store = Store::new();
@@ -1630,6 +1633,7 @@ fn first_person_arm_uses_baked_geometry_skin_uvs_and_normals() {
         style: presentation::RootStyle::Living,
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     let mut store = Store::new();
     store.models = Some(Arc::new(models));
@@ -1945,6 +1949,7 @@ fn armor_stand_renders_feet_on_plate_and_respects_part_flags() {
         style: presentation::RootStyle::Living,
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     let mut store = Store::new();
     store.models = Some(Arc::new(models));
@@ -2978,6 +2983,7 @@ fn modern_visibility_reaches_submitted_geometry_for_tongue_croak_and_shell() {
             style: presentation::RootStyle::Living,
             layers: None,
             anger: None,
+            report: Default::default(),
         }));
         let models = Arc::new(models);
         let mut store = Store::new();
@@ -3217,6 +3223,7 @@ fn animation_wither_invulnerability_scale_reaches_visible_geometry() {
         },
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     let mut store = Store::new();
     store.models = Some(Arc::new(models));
@@ -3314,6 +3321,7 @@ fn death_tilt_turns_about_the_feet_on_the_vanilla_curve() {
         style: presentation::RootStyle::Living,
         layers: None,
         anger: None,
+        report: Default::default(),
     }));
     entity.transform.position = [10.5, 64., -3.5];
     entity.death_tick = Some(100);

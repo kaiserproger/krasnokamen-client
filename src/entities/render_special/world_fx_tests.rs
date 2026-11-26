@@ -523,6 +523,7 @@ fn burning_flag_transitions_reach_each_entity_draw_route() {
                 style: RootStyle::Living,
                 layers: None,
                 anger: None,
+                report: Default::default(),
             }));
         }
         let id = entity.handle.network_id;
