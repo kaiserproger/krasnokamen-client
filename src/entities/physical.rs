@@ -1089,6 +1089,17 @@ impl Store {
         entity.physical.lerp_progress = 0;
         entity.physical.lerp_duration = 1;
         entity.physical.lerp_phase = 0.;
+        // The predicted fall is this entity's motion span, exactly as a packet move's
+        // interpolation is (`Store::move_entity`): a horizontally travelling block widens
+        // every spatial query by its step, and the next tick's interpolation end releases it.
+        entity.physical.lerp_span = (entity.previous.position[0] - entity.transform.position[0])
+            .abs()
+            .max((entity.previous.position[2] - entity.transform.position[2]).abs())
+            .ceil() as i64;
+        let span = entity.physical.lerp_span;
+        if span != 0 {
+            *self.motion_spans.entry(span).or_default() += 1;
+        }
         Ok(())
     }
     /// Marks the body in `slot` drawn by the frame at `tick`, with every body of its passenger
