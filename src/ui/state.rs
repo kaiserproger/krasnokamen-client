@@ -2441,6 +2441,12 @@ impl UiState {
                                         mode: ClickMode::QuickCraft,
                                     });
                                 }
+                                if pointer_trace_enabled() {
+                                    eprintln!(
+                                        "ui_pointer_release quick_craft slots={:?} origin={:?} carrying={}",
+                                        self.drag_slots, self.drag_origin, self.drag_carrying
+                                    );
+                                }
                                 effects.commands.push(UiCommand::InventoryGesture(gesture));
                             } else if self.drag_carrying {
                                 let layout = super::layout::Layout::menu(inventory.menu())?;

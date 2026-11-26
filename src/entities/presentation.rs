@@ -946,6 +946,13 @@ pub fn append(
         store.mark_shown(slot, tick, &models, content)?;
         let entity = &store.slots[slot];
         stats.eligible += 1;
+        // Text displays are world text drawn by the nameplate pass.
+        if matches!(
+            entity.type_name.as_str(),
+            "minecraft:marker" | "minecraft:interaction" | "minecraft:text_display"
+        ) {
+            continue;
+        }
         // One dynamic stream is a bounded GPU buffer (`render::mesh::validate_size`): a crowd
         // of bodies used to fill it and end the client with
         // `client failed: dynamic_or_ui_stream_budget_exceeded`. Past the entity pass's share the
@@ -956,13 +963,6 @@ pub fn append(
             && super::crowd::kind(&store.slots[slot].type_name).is_some();
         if !instanced && entity_draw_budget_full(out) {
             stats.dropped_over_budget += 1;
-            continue;
-        }
-        // Text displays are world text drawn by the nameplate pass.
-        if matches!(
-            entity.type_name.as_str(),
-            "minecraft:marker" | "minecraft:interaction" | "minecraft:text_display"
-        ) {
             continue;
         }
         if entity.type_name == "minecraft:experience_orb" {

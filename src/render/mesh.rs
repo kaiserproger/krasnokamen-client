@@ -15,7 +15,17 @@ pub(crate) const DYNAMIC_INDEX_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
 /// still has to fit the same caps.
 pub(crate) const ENTITY_VERTEX_BUDGET: usize =
     (DYNAMIC_VERTEX_BUDGET_BYTES as usize / 4 * 3) / std::mem::size_of::<Vertex>();
-pub(crate) const ENTITY_INDEX_BUDGET: usize = DYNAMIC_INDEX_BUDGET_BYTES as usize / 4 * 3 / 4;
+/// The entity pass's share of the *effective* index limit: three quarters of
+/// `min(cap bytes / 4, MAX_TRANSPARENT_PRIMITIVES * 3)`, the smaller of what `validate_size`
+/// enforces, so the share is 3/4 of a limit the scene can really reach.
+pub(crate) const ENTITY_INDEX_BUDGET: usize = {
+    let bytes = if DYNAMIC_INDEX_BUDGET_BYTES / 4 < MAX_TRANSPARENT_PRIMITIVES as u64 * 3 {
+        DYNAMIC_INDEX_BUDGET_BYTES / 4
+    } else {
+        MAX_TRANSPARENT_PRIMITIVES as u64 * 3
+    };
+    (bytes as usize) / 4 * 3
+};
 // Match the terrain scheduler's capacity for a full 32-chunk view.
 pub(super) const MAX_CHUNKS: usize = crate::terrain::MAX_SECTIONS;
 pub(super) const MAX_TRANSPARENT_PRIMITIVES: usize = 1_048_576;
@@ -629,5 +639,24 @@ mod tests {
             "negative section crossing uses floor"
         );
         assert!(!Translucent::default().sort([0.; 3]));
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    /// The entity share is three quarters of the *effective* dynamic-stream limit, i.e. of the
+    /// smaller of the byte cap and the transparent-primitive cap `validate_size` enforces.
+    #[test]
+    fn entity_stream_shares_are_three_quarters_of_the_effective_limits() {
+        let effective_indices = (DYNAMIC_INDEX_BUDGET_BYTES / 4).min(MAX_TRANSPARENT_PRIMITIVES as u64 * 3);
+        assert_eq!(effective_indices, MAX_TRANSPARENT_PRIMITIVES as u64 * 3, "the primitive cap is the smaller limit");
+        assert_eq!(ENTITY_INDEX_BUDGET, effective_indices as usize / 4 * 3);
+        assert_eq!(ENTITY_INDEX_BUDGET, 2_359_296);
+        let vertex_share = DYNAMIC_VERTEX_BUDGET_BYTES as usize / 4 * 3;
+        assert_eq!(ENTITY_VERTEX_BUDGET, vertex_share / std::mem::size_of::<Vertex>());
+        assert!(ENTITY_VERTEX_BUDGET * std::mem::size_of::<Vertex>() <= DYNAMIC_VERTEX_BUDGET_BYTES as usize);
+        assert!(ENTITY_INDEX_BUDGET * 4 <= DYNAMIC_INDEX_BUDGET_BYTES as usize);
     }
 }
