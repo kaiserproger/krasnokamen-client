@@ -574,6 +574,17 @@ impl Session {
     pub fn fov_deg(&self) -> f32 {
         self.fov_deg
     }
+    /// Vanilla `LevelExtractor.extractVisibleEntities`:
+    /// `Entity.setViewScale(clamp(effective render distance / 8, 1, 2.5) * entityDistanceScaling)`
+    /// for the frames that follow. Without it the store keeps its default 1.0 and every entity
+    /// draw gate is the plain `AABB.getSize * 64` reach (CLIENT-ENTITY-VIEW-SCALE-NEVER-APPLIED).
+    fn sync_entity_view_scale(&mut self) {
+        self.entities
+            .set_view_scale(crate::entities::view_range::view_scale(
+                self.effective_render_distance(),
+                self.entity_distance_scaling,
+            ));
+    }
     pub fn mouse_sensitivity(&self) -> f32 {
         self.mouse_sensitivity
     }
@@ -709,6 +720,7 @@ impl Session {
         self.scene = Scene::default();
         self.scene.render_distance = self.render_distance;
         self.server_view_distance = None;
+        self.sync_entity_view_scale();
         if let (Some(mut ui), Some(content)) = (previous_ui, previous_content) {
             ui.clear_session();
             ui.release_all();

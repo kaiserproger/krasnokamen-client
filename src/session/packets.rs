@@ -682,6 +682,7 @@ impl Session {
                 }
                 r.var()?;
                 self.server_view_distance = u32::try_from(r.var()?).ok();
+                self.sync_entity_view_scale();
                 r.var()?;
                 r.bool()?;
                 r.bool()?;
@@ -709,6 +710,7 @@ impl Session {
             cb::SET_CHUNK_CACHE_RADIUS => {
                 self.server_view_distance = u32::try_from(r.var()?).ok();
                 r.done()?;
+                self.sync_entity_view_scale();
             }
             cb::RESPAWN => {
                 self.spawn_info(r)?;
@@ -1585,10 +1587,13 @@ mod tests {
         });
         let mut session = Session::new_mode("pack-wire-test".into(), false);
         session.content = Some(Content::test_cube());
+        // One cache per harness call: sibling tests share the process id, so a name built
+        // from the status count made parallel runs remove each other's extracted pack.
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let cache = std::env::temp_dir().join(format!(
             "krasnokamen-pack-wire-{}-{}",
             std::process::id(),
-            statuses
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&cache);
         session.pack_cache = Some(cache);
@@ -1712,10 +1717,14 @@ mod tests {
         });
         let mut session = Session::new_mode("pack-test".into(), false);
         session.content = Some(Content::test_cube());
+        // One cache per harness call: the accepted and the hash-mismatch tests both push a
+        // 40-character hash in the same process, so the length-keyed name made them delete
+        // each other's extracted pack mid-test (the full-parallel run flake).
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let cache = std::env::temp_dir().join(format!(
             "krasnokamen-pack-push-{}-{}",
             std::process::id(),
-            push_hash.len()
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let _ = std::fs::remove_dir_all(&cache);
         session.pack_cache = Some(cache);
