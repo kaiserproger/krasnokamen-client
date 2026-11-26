@@ -45,6 +45,49 @@ pub(super) fn client() -> (Arc<Core>, mpsc::Receiver<crate::api::Request>) {
     )
 }
 
+/// True for the Ctrl reset a new lease queues before its first action.
+fn is_control_reset(request: &crate::api::Request) -> bool {
+    matches!(
+        request.command,
+        crate::api::Command::Input(crate::api::InputIntent::Control { down: false })
+    )
+}
+
+/// The owner's next request, skipping the Ctrl reset a fresh lease queued ahead of
+/// it (tests that read the owner's own writes).
+fn owner_request(receiver: &mpsc::Receiver<crate::api::Request>) -> crate::api::Request {
+    loop {
+        let request = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("write must reach the owner");
+        if !is_control_reset(&request) {
+            return request;
+        }
+    }
+}
+
+/// Drains the Ctrl reset a fresh lease queued, for tests that assert queue contents.
+fn drain_control_reset(receiver: &mpsc::Receiver<crate::api::Request>) {
+    let reset = receiver
+        .try_recv()
+        .expect("a new lease queues its Ctrl reset before any action");
+    assert!(is_control_reset(&reset));
+}
+
+#[test]
+fn new_lease_resets_the_ctrl_held_before_admission() {
+    let (core, receiver) = client();
+    let first = core.admit("a", "1", "2").unwrap();
+    drain_control_reset(&receiver);
+    // Renewing the same lease is not a new owner: the human state stays untouched.
+    let renewed = core.admit("a", "1", "2").unwrap();
+    assert!(
+        receiver.try_recv().is_err(),
+        "lease reuse queues no second reset"
+    );
+    drop((first, renewed));
+}
+
 #[test]
 fn offline_schema_matches_live_tools_in_both_presentation_modes() {
     let (core, _) = client();
@@ -146,6 +189,7 @@ fn authenticated_transport_writer_is_exclusive_and_context_fenced() {
 fn preemption_invalidates_pending_owner_fences_before_new_writer() {
     let (core, receiver) = client();
     let old = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     core.revoke("manual_input");
     assert!(!old.load(Ordering::Acquire));
     let cleanup = receiver
@@ -198,6 +242,7 @@ fn ui_respawn_click_preserves_lease_until_one_dimension_handoff() {
     let (core, receiver) = client();
     core.shared.observation.lock().unwrap().data = json!({"presentation_available": true});
     let live = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let owner = std::thread::spawn(move || {
         let request = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
         request.reply.send(Ok(json!({"status": "ok"}))).unwrap();
@@ -230,6 +275,7 @@ fn observe_queued_before_respawn_reads_the_new_dimension() {
     let (core, receiver) = client();
     core.shared.observation.lock().unwrap().data = json!({"presentation_available": true});
     core.admit("a", "1", "2").unwrap();
+    drain_control_reset(&receiver);
     let owner_core = core.clone();
     let owner = std::thread::spawn(move || {
         let click = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -277,7 +323,7 @@ fn observe_queued_before_respawn_reads_the_new_dimension() {
 fn writer_queued_before_dimension_change_remains_epoch_fenced() {
     let (core, receiver) = client();
     let owner = std::thread::spawn(move || {
-        let write = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        let write = owner_request(&receiver);
         assert_eq!(write.expected_dimension_epoch.as_deref(), Some("2"));
         write
             .reply
@@ -351,6 +397,7 @@ fn ui_respawn_authorization_expires_on_next_writer_and_rejects_other_clicks() {
         let (core, receiver) = client();
         core.shared.observation.lock().unwrap().data = json!({"presentation_available": true});
         core.admit("a", "1", "2").unwrap();
+        drain_control_reset(&receiver);
         let owner = std::thread::spawn(move || {
             let request = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
             let result = if succeeds {
@@ -407,6 +454,7 @@ fn respawn_handoff_refuses_unarmed_cancelled_switched_or_skipped_contexts() {
 fn ordinary_owner_error_keeps_lease_and_queues_no_cleanup() {
     let (core, receiver) = client();
     let live = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let cancelled = Arc::new(AtomicBool::new(false));
     let owner = std::thread::spawn(move || {
         let request = receiver
@@ -469,9 +517,7 @@ fn next_write_after_plain_error_reuses_the_live_writer_fence() {
     let owner = std::thread::spawn(move || {
         let mut fences = Vec::new();
         for first in [true, false] {
-            let request = receiver
-                .recv_timeout(Duration::from_secs(10))
-                .expect("write must reach the owner");
+            let request = owner_request(&receiver);
             fences.push(
                 request
                     .automation_fence
@@ -539,6 +585,7 @@ fn is_release_all(request: &crate::api::Request) -> bool {
 fn reclaiming_a_dead_lease_releases_held_inputs_before_the_new_writer() {
     let (core, receiver) = client();
     let old = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     core.control.lock().lease.as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
     let new = core.admit("b", "1", "2").unwrap().fence.clone();
     assert!(!old.load(Ordering::Acquire));
@@ -560,6 +607,7 @@ fn reclaim_with_a_full_owner_queue_refuses_until_release_all_is_delivered() {
         Arc::new(core)
     };
     let old = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     core.control.lock().lease.as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
     let filler = crate::api::Request {
         command: crate::api::Command::Input(crate::api::InputIntent::ReleaseAll),
@@ -593,6 +641,7 @@ fn reclaim_with_a_full_owner_queue_refuses_until_release_all_is_delivered() {
 fn deferred_expiry_revoke_never_hits_a_writer_admitted_after_the_check() {
     let (core, receiver) = client();
     let old = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     core.control.lock().lease.as_mut().unwrap().expires = Instant::now() - Duration::from_secs(1);
     // Watchdog: expiry decided under the lock...
     let (verdict, _) = Core::lease_verdict(&mut core.control.lock(), "1", "2");
@@ -618,6 +667,7 @@ fn deferred_expiry_revoke_never_hits_a_writer_admitted_after_the_check() {
 fn validation_error_before_dispatch_never_touches_lease_or_queue() {
     let (core, receiver) = client();
     core.admit("a", "1", "2").unwrap();
+    drain_control_reset(&receiver);
     let cancelled = Arc::new(AtomicBool::new(false));
     let error = super::tools::execute(&core, "a", "minecraft_send_chat", &json!({}), &cancelled)
         .unwrap_err();
@@ -647,6 +697,7 @@ fn cancelled_and_fenced_owner_errors_release_the_lease() {
     ] {
         let (core, receiver) = client();
         core.admit("a", "1", "2").unwrap();
+        drain_control_reset(&receiver);
         let cancelled = Arc::new(AtomicBool::new(false));
         let owner = std::thread::spawn(move || {
             let request = receiver
@@ -683,6 +734,7 @@ fn cancelled_and_fenced_owner_errors_release_the_lease() {
 fn stale_container_state_keeps_lease_for_retry() {
     let (core, receiver) = client();
     core.admit("a", "1", "2").unwrap();
+    drain_control_reset(&receiver);
     let cancelled = Arc::new(AtomicBool::new(false));
     let owner = std::thread::spawn(move || {
         let request = receiver
@@ -730,7 +782,7 @@ fn active_writer_action_survives_idle_expiry_then_returns_to_idle() {
             &Arc::new(AtomicBool::new(false)),
         )
     });
-    let request = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let request = owner_request(&receiver);
     let fence = request.automation_fence.as_ref().unwrap().clone();
     {
         let mut control = core.control.lock();
@@ -772,6 +824,7 @@ fn active_writer_still_obeys_context_and_manual_preemption() {
     for reason in ["context_changed", "manual_input"] {
         let (core, receiver) = client();
         let old = core.admit("a", "1", "2").unwrap();
+        drain_control_reset(&receiver);
         core.control.lock().lease.as_mut().unwrap().expires =
             Instant::now() - Duration::from_secs(1);
         if reason == "context_changed" {
@@ -823,6 +876,7 @@ fn last_writer_action_ends_activity_not_an_earlier_concurrent_reply() {
 fn readonly_request_does_not_keep_an_idle_writer_alive() {
     let (core, receiver) = client();
     let fence = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let caller = core.clone();
     let worker = std::thread::spawn(move || {
         super::tools::execute(
@@ -859,7 +913,7 @@ fn late_cancelled_owner_result_cannot_revoke_replacement_writer() {
             &Arc::new(AtomicBool::new(false)),
         )
     });
-    let request = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+    let request = owner_request(&receiver);
     let old_fence = request.automation_fence.as_ref().unwrap().clone();
     core.revoke("request_cancelled");
     assert!(!old_fence.load(Ordering::Acquire));
@@ -867,6 +921,7 @@ fn late_cancelled_owner_result_cannot_revoke_replacement_writer() {
         &receiver.recv_timeout(Duration::from_secs(10)).unwrap()
     ));
     let replacement = core.admit("b", "1", "2").unwrap();
+    drain_control_reset(&receiver);
     request.reply.send(Err("cancelled".into())).unwrap();
     assert_eq!(old_action.join().unwrap().unwrap_err(), "cancelled");
     assert!(
@@ -889,7 +944,7 @@ fn owner_exit_returns_unknown_result_and_signals_cancellation() {
     let (core, receiver) = client();
     let cancelled = Arc::new(AtomicBool::new(false));
     let owner = std::thread::spawn(move || {
-        let request = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
+        let request = owner_request(&receiver);
         drop(request.reply);
     });
     assert_eq!(
@@ -986,6 +1041,7 @@ fn screenshot_sandbox_and_idle_writer_are_preserved() {
         assert!(core.control.lock().lease.is_none());
     }
     let fence = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let expiry = Instant::now() + Duration::from_secs(30);
     core.control.lock().lease.as_mut().unwrap().expires = expiry;
     let owner_core = core.clone();
@@ -1100,6 +1156,7 @@ fn capture_does_not_extend_an_existing_idle_writer() {
     let (core, receiver) = client();
     core.shared.observation.lock().unwrap().data = json!({"presentation_available": true});
     let fence = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let expiry = Instant::now() + Duration::from_secs(30);
     core.control.lock().lease.as_mut().unwrap().expires = expiry;
     let caller = core.clone();
@@ -1139,6 +1196,7 @@ fn capture_does_not_extend_an_existing_idle_writer() {
 fn capture_after_authorized_respawn_preserves_idle_writer() {
     let (core, receiver) = client();
     let fence = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let expiry = Instant::now() + Duration::from_secs(30);
     {
         let mut control = core.control.lock();
@@ -1194,6 +1252,7 @@ fn capture_owner_errors_never_revoke_or_renew_writer() {
     Arc::get_mut(&mut core).unwrap().artifact_dir = directory.clone();
     core.shared.observation.lock().unwrap().data = json!({"presentation_available": true});
     let fence = core.admit("a", "1", "2").unwrap().fence.clone();
+    drain_control_reset(&receiver);
     let expiry = Instant::now() + Duration::from_secs(30);
     core.control.lock().lease.as_mut().unwrap().expires = expiry;
     for error in [

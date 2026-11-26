@@ -135,13 +135,13 @@ impl Core {
             false
         }
     }
-    /// Queues the ReleaseAll that must precede any next writer. The caller holds the
-    /// control lock, so no admit can interleave; a full owner queue keeps `releasing`
-    /// raised until a helper thread has delivered it.
-    fn queue_release_all(self: &Arc<Self>, c: &mut Control) {
+    /// Queues one input request ahead of any next writer. The caller holds the
+    /// control lock, so no admit can interleave; a full owner queue keeps
+    /// `releasing` raised until a helper thread has delivered it.
+    fn queue_input(self: &Arc<Self>, c: &mut Control, command: Command) {
         let (reply, _receive) = mpsc::sync_channel(1);
         let request = Request {
-            command: Command::Input(InputIntent::ReleaseAll),
+            command,
             reply,
             expected_connection_epoch: None,
             expected_dimension_epoch: None,
@@ -157,6 +157,17 @@ impl Core {
                 core.notify();
             });
         }
+    }
+    /// Queues the ReleaseAll that must precede any next writer.
+    fn queue_release_all(self: &Arc<Self>, c: &mut Control) {
+        self.queue_input(c, Command::Input(InputIntent::ReleaseAll));
+    }
+    /// Queues the Ctrl reset a NEW writer starts from: a human modifier held before
+    /// admission would otherwise make that owner's first `drop` a whole-stack drop
+    /// (`Screen.hasControlDown`). `revoke_lease` re-sends the live state when the
+    /// owner ends, so the human's physical key is not lost.
+    fn queue_control_reset(self: &Arc<Self>, c: &mut Control) {
+        self.queue_input(c, Command::Input(InputIntent::Control { down: false }));
     }
     pub fn invalidate(&self, reason: &str) -> bool {
         Self::take_lease(&mut self.control.lock(), reason)
@@ -262,12 +273,14 @@ impl Core {
                 && ((lease.active_actions == 0 && lease.expires <= Instant::now())
                     || !lease.live.load(Ordering::Acquire))
         });
+        let mut released = false;
         if reclaim {
             if let Some(lease) = c.lease.take() {
                 lease.live.store(false, Ordering::Release);
             }
             c.last_release = Some("lease_reclaimed".into());
             self.queue_release_all(&mut c);
+            released = true;
             if c.releasing != 0 {
                 return Err("controller_releasing".into());
             }
@@ -295,6 +308,16 @@ impl Core {
                 core: self,
                 fence: lease.live.clone(),
             });
+        }
+        if !released {
+            // A NEW owner must not inherit the human Ctrl held when it was admitted:
+            // that owner's first `drop` would otherwise be a whole-stack drop. The
+            // request is queued under this lock, so it precedes the owner's first
+            // action; `revoke_lease` re-sends the live modifier when the lease ends.
+            self.queue_control_reset(&mut c);
+            if c.releasing != 0 {
+                return Err("controller_releasing".into());
+            }
         }
         let live = Arc::new(AtomicBool::new(true));
         c.lease = Some(Lease {

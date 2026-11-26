@@ -2692,6 +2692,31 @@ mod item_key_tests {
         );
     }
 
+    /// A human Ctrl held with no owner is forwarded (R1a gate), so a lease created
+    /// afterwards must reset it before its first action: the owner's `drop` is then
+    /// one item, not the human's whole stack, and the MCP drop tool's Ctrl guard
+    /// never fires. The App owner applies the queued reset in order, exactly here.
+    #[test]
+    fn lease_admission_resets_the_ctrl_held_before_it() {
+        let (mut session, frames, _stop) = session_with_peer();
+        session.input(InputIntent::Control { down: true }).unwrap();
+        for command in crate::automation::admission_input_resets_for_test() {
+            session.command(command).unwrap();
+        }
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(
+            dropped(&tick_window(&frames)),
+            vec![5],
+            "the owner's first drop after admission is one item"
+        );
+        assert!(
+            !session.control_down(),
+            "a new owner starts without the human Ctrl"
+        );
+    }
+
     #[test]
     fn repeated_key_down_events_are_extra_clicks() {
         // GLFW_REPEAT reaches `KeyMapping.click` in vanilla, so holding Q drops

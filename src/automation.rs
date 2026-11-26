@@ -18,3 +18,17 @@ pub(crate) fn schema() -> serde_json::Value {
             .collect::<Vec<_>>(),
     })
 }
+
+/// The input requests a fresh lease queues before its first action, drained the way
+/// the App owner applies them. Test-only seam: `Core` admits without sockets.
+#[cfg(test)]
+pub(crate) fn admission_input_resets_for_test() -> Vec<crate::api::Command> {
+    let (core, requests) = tests::client();
+    let action = core.admit("ctrl-before-admission", "1", "2").unwrap();
+    let mut commands = Vec::new();
+    while let Ok(request) = requests.try_recv() {
+        commands.push(request.command);
+    }
+    drop(action);
+    commands
+}
