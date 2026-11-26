@@ -3655,33 +3655,6 @@ impl UiState {
         self.nodes = nodes;
         self.anim.exit = exit;
         result?;
-        if matches!(self.screen, Screen::Menu | Screen::Creative)
-            && let Some(stack) = inventory.cursor.as_ref().filter(|stack| !stack.empty())
-        {
-            let [x, y] = self.pointer;
-            let icon = [x - 8., y - 8., 16., 16.];
-            let model = self.models.icon_model(content, stack, &self.item_context);
-            append_stack_item(content, stack, model, icon, transform, out)?;
-            if stack.count > 1 {
-                let layout = self.text.layout(
-                    &json!({"text":stack.count.to_string(),"shadow_color":0xff3f3f3fu32}),
-                    24.,
-                )?;
-                self.text.append_layout(
-                    content,
-                    &layout,
-                    transform
-                        * Mat4::from_translation(Vec3::new(
-                            icon[0] + 17. - layout.width,
-                            icon[1] + 9.,
-                            0.,
-                        )),
-                    0xffffffff,
-                    None,
-                    out,
-                )?;
-            }
-        }
         self.paint_toasts(content, out, transform)
     }
     /// The darkness vignette lies under the whole HUD. Its dedicated overlay
