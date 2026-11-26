@@ -6,6 +6,26 @@ use std::ops::Range;
 const FACE_GROUPS_LAST: usize = FACE_GROUPS - 1;
 pub(super) const VERTEX_BUDGET: u64 = 1024 * 1024 * 1024;
 pub(super) const INDEX_BUDGET: u64 = 512 * 1024 * 1024;
+/// Caps of one dynamic/UI presentation stream (`Stream::validate_size`). A scene above them
+/// would need GPU buffers this client does not reserve, so the frame fails closed.
+pub(crate) const DYNAMIC_VERTEX_BUDGET_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const DYNAMIC_INDEX_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
+/// Share of a dynamic stream the entity pass may fill before it stops submitting bodies
+/// (`presentation::append`); the rest of the scene (clouds, weather, block entities, shadows)
+/// still has to fit the same caps.
+pub(crate) const ENTITY_VERTEX_BUDGET: usize =
+    (DYNAMIC_VERTEX_BUDGET_BYTES as usize / 4 * 3) / std::mem::size_of::<Vertex>();
+/// The entity pass's share of the *effective* index limit: three quarters of
+/// `min(cap bytes / 4, MAX_TRANSPARENT_PRIMITIVES * 3)`, the smaller of what `validate_size`
+/// enforces, so the share is 3/4 of a limit the scene can really reach.
+pub(crate) const ENTITY_INDEX_BUDGET: usize = {
+    let bytes = if DYNAMIC_INDEX_BUDGET_BYTES / 4 < MAX_TRANSPARENT_PRIMITIVES as u64 * 3 {
+        DYNAMIC_INDEX_BUDGET_BYTES / 4
+    } else {
+        MAX_TRANSPARENT_PRIMITIVES as u64 * 3
+    };
+    (bytes as usize) / 4 * 3
+};
 // Match the terrain scheduler's capacity for a full 32-chunk view.
 pub(super) const MAX_CHUNKS: usize = crate::terrain::MAX_SECTIONS;
 pub(super) const MAX_TRANSPARENT_PRIMITIVES: usize = 1_048_576;
@@ -416,8 +436,8 @@ impl<const N: usize> Stream<N> {
         validate(vertices, indices, layers)?;
         let vertex_bytes = std::mem::size_of_val(vertices) as u64;
         let index_bytes = indices.iter().map(|i| i.len() as u64 * 4).sum::<u64>();
-        if vertex_bytes > 32 * 1024 * 1024
-            || index_bytes > 16 * 1024 * 1024
+        if vertex_bytes > DYNAMIC_VERTEX_BUDGET_BYTES
+            || index_bytes > DYNAMIC_INDEX_BUDGET_BYTES
             || indices.iter().map(|i| i.len()).sum::<usize>() > MAX_TRANSPARENT_PRIMITIVES * 3
         {
             return Err("dynamic_or_ui_stream_budget_exceeded".into());

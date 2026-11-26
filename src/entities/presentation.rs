@@ -17,6 +17,16 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_DYNAMIC_VERTICES: usize = 2_000_000;
+/// Frame size from which bodies are submitted nearest-first for the stream bound
+/// (`presentation::append`); below it the pass keeps `Store::candidates` order.
+const CROWD_ORDER_THRESHOLD: usize = 256;
+/// Whether the entity pass has filled its share of the dynamic stream
+/// (`render::mesh::ENTITY_VERTEX_BUDGET`).
+fn entity_draw_budget_full(out: &DynamicGeometry) -> bool {
+    out.vertices.len() >= crate::render::mesh::ENTITY_VERTEX_BUDGET
+        || out.indices.iter().map(Vec::len).sum::<usize>()
+            >= crate::render::mesh::ENTITY_INDEX_BUDGET
+}
 #[derive(Debug)]
 pub(crate) struct Binding {
     pub rig: String,
@@ -150,6 +160,10 @@ pub struct PresentationStats {
     pub(crate) entity_material_ends: Option<[usize; EntityMaterial::COUNT]>,
     pub lighting_pending: usize,
     pub profile_textures_pending: usize,
+    /// Bodies the entity pass did not submit because the dynamic stream's entity share was full
+    /// (`render::mesh::ENTITY_VERTEX_BUDGET`); they stay for a later frame instead of the frame
+    /// failing with `dynamic_or_ui_stream_budget_exceeded`.
+    pub dropped_over_budget: usize,
     /// Entities drawn by the GPU crowd renderer instead of dynamic geometry.
     pub crowd: usize,
     /// Crowd entities whose appearance was resolved again this frame (new stacks, changed
@@ -902,7 +916,15 @@ pub fn append(
             partial,
         )
     });
-    for entry in frame.entries.iter().chain(local.as_ref()) {
+    // A frame big enough to reach the entity pass's stream share (`render::mesh`) submits its
+    // nearest bodies first, so the geometry the budget can hold is the geometry nearest the
+    // camera. Small frames keep `Store::candidates` order.
+    let mut ordered: Vec<&super::frame_entities::Entry> = frame.entries.iter().collect();
+    if ordered.len() > CROWD_ORDER_THRESHOLD {
+        ordered.sort_by(|a, b| a.distance_squared.total_cmp(&b.distance_squared));
+    }
+    ordered.extend(local.as_ref());
+    for entry in &ordered {
         let slot = entry.slot;
         let entity = &store.slots[slot];
         let transform = match &entry.transform {
@@ -929,6 +951,18 @@ pub fn append(
             entity.type_name.as_str(),
             "minecraft:marker" | "minecraft:interaction" | "minecraft:text_display"
         ) {
+            continue;
+        }
+        // One dynamic stream is a bounded GPU buffer (`render::mesh::validate_size`): a crowd
+        // of bodies used to fill it and end the client with
+        // `client failed: dynamic_or_ui_stream_budget_exceeded`. Past the entity pass's share the
+        // remaining bodies are counted and stay for a later frame. Bodies the GPU crowd renderer
+        // instances take no dynamic-stream space and are never dropped here.
+        let instanced = store.crowd.enabled
+            && store.local_render_slot != Some(slot)
+            && super::crowd::kind(&store.slots[slot].type_name).is_some();
+        if !instanced && entity_draw_budget_full(out) {
+            stats.dropped_over_budget += 1;
             continue;
         }
         if entity.type_name == "minecraft:experience_orb" {
@@ -1190,6 +1224,7 @@ pub fn append(
             store.slots[slot].submitted_revision = Some(store.revision);
         }
     }
+    drop(ordered);
     store.frame_entities = frame;
     stats.vertices = out.vertices.len();
     Ok(stats)
@@ -5910,5 +5945,73 @@ mod tests {
             }
         }
         assert!(emitted.next().is_none());
+    }
+
+    /// A frame whose entities do not fit the dynamic stream's entity share no longer ends the
+    /// client: the pass stops submitting bodies at the share and counts the rest
+    /// (CLIENT-CROWD-STREAM-BUDGET-CRASH). Before the bound, 2000 overhead NoAI animals filled a
+    /// 32 MB stream with ~46 MB of geometry and the client exited with
+    /// `client failed: dynamic_or_ui_stream_budget_exceeded`.
+    #[test]
+    fn entity_pass_bounds_a_crowd_to_the_dynamic_stream_share() {
+        let (models, first) = fixture();
+        let (_, mut second) = fixture();
+        second.handle = super::super::Handle {
+            network_id: 42,
+            generation: 9,
+        };
+        second.position = [1., 0., 0.];
+        let mut store = Store::new();
+        store.models = Some(std::sync::Arc::new(models));
+        for entity in [first, second] {
+            let slot = store.slots.len();
+            store.ids.insert(entity.handle.network_id, slot);
+            let cell = super::super::cell(entity.position);
+            store.spatial.entry(cell).or_default().insert(entity.handle.network_id);
+            store.slots.push(entity);
+        }
+        let content = Content::test_cube();
+        // The rest of the scene (clouds, weather, block entities) has already filled the
+        // stream up to the entity share, so every body is over it.
+        let mut out = DynamicGeometry::default();
+        let placeholder = Vertex {
+            position: [0.; 3],
+            color: [0.; 3],
+            uv: [0.; 2],
+            overlay_uv: [0.; 2],
+            overlay_tint: [0.; 3],
+            alpha: 1.,
+            texture_layer: 0,
+            light: [15.; 2],
+            normal: [0.; 3],
+        };
+        out.vertices
+            .resize(crate::render::mesh::ENTITY_VERTEX_BUDGET, placeholder);
+        let stats = append(
+            &mut store,
+            crate::entities::EntityRenderFrame {
+                maps: crate::ui::MapRenderFixture::empty().view(),
+                tint_source: &|_, _| Ok([1.; 3]),
+                content: &content,
+                origin: [0.; 3],
+                camera: [0., 40., 0.],
+                camera_rotation: [0., 90.],
+                radius: 64.,
+                tick: 0,
+                partial: 0.,
+                game_time: 0,
+                clock_environment: None,
+                light: &|_| Ok(Some([15., 0.])),
+                bed_direction: &|_| None,
+            },
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(stats.eligible, 2, "{}", stats.eligible);
+        assert_eq!(stats.dropped_over_budget, 2);
+        assert_eq!(stats.submitted, 0);
+        // Dropping the bodies keeps the scene inside the dynamic stream, so
+        // `Stream::validate_size` cannot fail the frame.
+        assert_eq!(out.vertices.len(), crate::render::mesh::ENTITY_VERTEX_BUDGET);
     }
 }
