@@ -86,6 +86,10 @@ impl Session {
             "spawn_meshes_presented": presented,
         });
         value["inputs"] = json!({"held": self.keys});
+        // CLIENT-HELD-DROP-KEY-DOUBLE-DROP: the serverbound view of the drop path, which
+        // `minecraft_observe` publishes. Monotonic for the session; a scene diffs it around
+        // one physical press (the dropped item entity and `packet_counts` cannot show it).
+        value["sent_actions"] = self.sent_actions_value();
         // The permission level the server granted this player: an operator's `@s` selector resolves
         // only when the client knows its own level, and a scene can assert the value it received
         // (COMMAND-SELECTOR-PERMISSION-SYNC). `null` until the join/permission packet arrives.
@@ -408,6 +412,19 @@ impl Session {
             .unwrap_or(!enchantments.is_empty());
         json!({"item_id":content.and_then(|content| content.item_names.get(&stack.id)),"count":stack.count,"name":name,
             "damage":stack.component("minecraft:damage").and_then(Value::as_i64).unwrap_or(0),"max_damage":stack.component("minecraft:max_damage").and_then(Value::as_i64).unwrap_or(0),"foil":foil,"enchantments":enchantments,"origin":"server_observed"})
+    }
+    /// PLAYER_ACTION ordinals this session handed to the network writer at flush, by wire ordinal,
+    /// plus the two drop kinds vanilla distinguishes (4 the whole stack, 5 one item;
+    /// `write_action` sends `action + 1`). Monotonic for the session: a scene diffs it around one
+    /// physical press (CLIENT-HELD-DROP-KEY-DOUBLE-DROP).
+    pub(crate) fn sent_actions_value(&self) -> Value {
+        let by_ordinal: std::collections::BTreeMap<String, u64> = self
+            .sent_player_actions
+            .iter()
+            .map(|(ordinal, count)| (ordinal.to_string(), *count))
+            .collect();
+        let count = |ordinal: u8| self.sent_player_actions.get(&ordinal).copied().unwrap_or(0);
+        json!({"player_action":by_ordinal,"drop_stack":count(4),"drop_item":count(5)})
     }
     pub fn observation(&self) -> Observation {
         let entities =

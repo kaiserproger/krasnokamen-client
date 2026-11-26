@@ -2521,6 +2521,45 @@ mod item_key_tests {
         );
     }
 
+    /// The observation's serverbound counters are the row's evidence surface: one physical drop
+    /// press adds exactly one PLAYER_ACTION, and a key held across ticks adds nothing more.
+    /// Wire ordinals (see `drop_actions`): 4 the whole stack, 5 one item.
+    #[test]
+    fn sent_action_counters_see_one_drop_per_press() {
+        let (mut session, frames, _stop) = session_with_peer();
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        session.tick_after_events(true);
+        assert_eq!(drop_actions(&tick_window(&frames)), 1);
+        let sent = session.sent_actions_value();
+        assert_eq!(sent["drop_item"], 1, "one press is one drop: {sent}");
+        assert_eq!(sent["drop_stack"], 0, "no Ctrl means one item: {sent}");
+        press(&mut session, "drop", true);
+        session.tick_after_events(true);
+        let held_a = tick_window(&frames);
+        session.tick_after_events(true);
+        let held_b = tick_window(&frames);
+        press(&mut session, "drop", false);
+        assert_eq!(drop_actions(&held_a) + drop_actions(&held_b), 1);
+        let sent = session.sent_actions_value();
+        assert_eq!(sent["drop_item"], 2, "a held key does not repeat: {sent}");
+        assert_eq!(sent["player_action"]["5"], 2, "by ordinal: {sent}");
+        press(&mut session, "key.keyboard.left.control", true);
+        press(&mut session, "drop", true);
+        press(&mut session, "drop", false);
+        press(&mut session, "key.keyboard.left.control", false);
+        session.tick_after_events(true);
+        let window = tick_window(&frames);
+        assert_eq!(drop_actions(&window), 1);
+        let sent = session.sent_actions_value();
+        assert_eq!(sent["drop_stack"], 1, "Ctrl drops the stack: {sent}");
+        assert_eq!(sent["drop_item"], 2, "and does not count as one item: {sent}");
+        assert_eq!(sent["player_action"]["4"], 1, "by ordinal: {sent}");
+        // The scene reads the counters out of `minecraft_observe`, which is this document.
+        assert_eq!(session.minecraft_observation()["sent_actions"]["drop_item"], 2,
+                   "minecraft_observe publishes the counters");
+    }
+
     /// The world-level drop key consults Ctrl like vanilla's
     /// `player.drop(Screen.hasControlDown())`: one press sends ordinal 3 (drop the
     /// stack) while Ctrl is held and 4 (drop one item) without it. Both are read

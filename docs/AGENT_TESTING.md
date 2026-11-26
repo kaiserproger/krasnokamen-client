@@ -433,6 +433,10 @@ interact before `in_play` or evidence of a completed graphical frame by themselv
 During singleplayer startup and on its world list, `minecraft_observe.singleplayer`
 exposes the displayed startup status or failure text so graphical probes can
 distinguish a live wait from an actual failure.
+`minecraft_observe.sent_actions` is a monotonic per-session count of the serverbound
+`PLAYER_ACTION` packets this session handed to the network writer at flush: `player_action`
+by wire ordinal, plus `drop_stack` (4) and `drop_item` (5); a scene diffs it around one
+physical input, since the clientbound packet counts cannot see it.
 `minecraft_observe.voice` exposes only connection negotiation and listen state;
 it does not prove microphone capture or playback. `screen_sharing` reports
 announced monitor identities, pending pictures, the process-wide decoded and
