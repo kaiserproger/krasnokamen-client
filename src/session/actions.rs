@@ -212,6 +212,14 @@ impl Session {
                         "perspective" if self.phase == "play" && self.screen() == "game" => {
                             self.cycle_camera();
                         }
+                        // F1: the same UI intent the native keyboard path sends.
+                        "hide_hud" if self.phase == "play" && self.screen() == "game" => {
+                            self.execute_ui(UiIntent::Key {
+                                key: "F1".into(),
+                                pressed: true,
+                                modifiers: crate::ui::Modifiers::default(),
+                            })?;
+                        }
                         _ => {}
                     }
                 }
@@ -1387,6 +1395,7 @@ fn normalize_key(key: &str) -> Option<&'static str> {
         "inventory" | "e" => Some("inventory"),
         "swap_offhand" | "f" => Some("swap_offhand"),
         "f5" | "perspective" => Some("perspective"),
+        "f1" | "hide_hud" => Some("hide_hud"),
         "pick" | "mouse_middle" => Some("pick"),
         "player_list" => Some("player_list"),
         // Dialog-screen UI keys (death/pause overlays): cancel/confirm/focus-next.
