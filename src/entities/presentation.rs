@@ -533,6 +533,17 @@ pub(super) fn material(
             .get("DRAGON_TEXTURE_LOCATION")
             .and_then(Value::as_str)
             .map(str::to_owned)
+    } else if e.type_name == "minecraft:wither_skull" {
+        let key = if boolean(models, e, "DATA_DANGEROUS") {
+            "WITHER_INVULNERABLE_LOCATION"
+        } else {
+            "WITHER_LOCATION"
+        };
+        family
+            .materials
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     } else {
         family.texture.clone()
     };
