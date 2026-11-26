@@ -383,8 +383,12 @@ mod tests {
         source.start -= std::time::Duration::from_millis(10);
         let mut out = Vec::new();
         source.drain(&mut out).unwrap();
+        // `drain` delivers what wall-clock time is due, so the lower bound is the 10 ms the
+        // test asked for (truncated by the sample index) and the upper bound is the drain's
+        // own one-second cap: a range around exactly 480 samples only measures whether the
+        // test thread was scheduled out under the full-parallel suite.
         assert!(
-            (470..=490).contains(&out.len()),
+            (470..=usize::try_from(RATE).unwrap()).contains(&out.len()),
             "10 ms of audio, got {}",
             out.len()
         );

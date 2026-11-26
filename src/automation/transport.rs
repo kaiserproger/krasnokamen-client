@@ -878,7 +878,16 @@ impl Transport {
             && params["uri"]
                 .as_str()
                 .is_some_and(|u| u.starts_with("krasnokamen-client://artifacts/"));
-        let limit = if artifact_response {
+        // A capture's metadata is the frame's receipt, not a command reply: it carries the
+        // extraction and the entity rows a scene asserts on, so its size grows with the frame's
+        // entity count (a 1300-body crowd frame is over 256 KiB and errored out as
+        // `result_limit_exceeded` before the harness could read a single counter). It keeps the
+        // artifact ceiling; every other tool stays at 256 KiB.
+        let capture_response = method == "tools/call"
+            && params["name"]
+                .as_str()
+                .is_some_and(|tool| tool == "client_capture");
+        let limit = if artifact_response || capture_response {
             16 * 1024 * 1024
         } else {
             262144
