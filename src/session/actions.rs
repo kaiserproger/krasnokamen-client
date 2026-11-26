@@ -841,6 +841,11 @@ impl Session {
                 self.scene.render_distance = self.render_distance;
                 self.push_render_distance();
             }
+            "entity_distance_scaling" => {
+                self.entity_distance_scaling = clean
+                    .as_f64()
+                    .ok_or("client setting entity_distance_scaling lost its number")?;
+            }
             "language" => {
                 let language = clean
                     .as_str()
@@ -899,6 +904,7 @@ impl Session {
             }
             _ => {}
         }
+        self.sync_entity_view_scale();
         if let Some(ui) = &mut self.ui {
             ui.apply_setting(key, clean.clone())?;
         }
@@ -1115,6 +1121,7 @@ impl Session {
             );
         self.far.set_distance(distance);
         self.client_defaults.saved = settings;
+        self.sync_entity_view_scale();
         self.camera();
     }
     pub(super) fn consume_player_effects(&mut self) -> Result<()> {
@@ -2011,6 +2018,46 @@ mod render_distance_wire_tests {
         }
         // The option still reports what the player chose.
         assert_eq!(session.render_distance(), 8);
+    }
+
+    /// The entity draw gate uses vanilla's `Entity.viewScale`, not the default 1.0:
+    /// `clamp(effective render distance / 8, 1, 2.5) * entityDistanceScaling`. The reported
+    /// crowd scene ran Entity Distance at the 500% stop, so a mob ~75 blocks below the camera
+    /// stays inside `AABB.getSize * 64 * 7.5` instead of outside the un-scaled 64-block reach.
+    #[test]
+    fn entity_view_scale_follows_entity_distance_and_effective_render_distance() {
+        use crate::entities::view_range::view_scale;
+        use crate::protocol::{Writer, packet_ids::play::clientbound as cb};
+        use crate::session::Phase;
+        let mut session = Session::new_mode("entity-view-scale".into(), false);
+        session
+            .apply_client_setting("render_distance", &json!(12))
+            .unwrap();
+        // The Options «Entity Distance» slider's 500% stop.
+        session
+            .apply_client_setting("entity_distance_scaling", &json!(5.))
+            .unwrap();
+        assert_eq!(session.entity_distance_scaling, 5.);
+        assert_eq!(session.entities.view_scale.0, view_scale(12, 5.));
+        assert_eq!(session.entities.view_scale.0, 7.5);
+        // The same slider with a server chunk radius of 4: clamp(4 / 8, 1, 2.5) = 1.
+        let mut content = Content::test_cube();
+        content.creative_tabs_report = Arc::from(br#"{"tabs":[]}"#.as_slice());
+        session.content = Some(content);
+        session.phase = "play".into();
+        let mut packet = Writer::default();
+        packet.var(4);
+        session
+            .apply(Phase::Play, cb::SET_CHUNK_CACHE_RADIUS, &packet.0)
+            .unwrap();
+        assert_eq!(session.entities.view_scale.0, 5.);
+        // Persisted settings are applied at startup and must reach the store too.
+        let mut session = Session::new_mode("entity-view-scale-defaults".into(), false);
+        session.apply_persisted_settings(BTreeMap::from([
+            ("render_distance".into(), json!(16)),
+            ("entity_distance_scaling".into(), json!(2.)),
+        ]));
+        assert_eq!(session.entities.view_scale.0, view_scale(16, 2.));
     }
 }
 
