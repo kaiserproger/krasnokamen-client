@@ -206,6 +206,12 @@ pub struct Session {
     commands: Vec<PacketCommand>,
     events: VecDeque<Value>,
     packet_counts: BTreeMap<i32, u64>,
+    /// PLAYER_ACTION ordinals actually written to the socket, by wire ordinal.
+    /// Monotonic for the session (never reset by a state change): a scene diffs it around one
+    /// input, which is the only honest view of the serverbound drop path — the clientbound
+    /// `packet_counts` above cannot see it and the dropped item entity is picked up too fast to
+    /// sample (CLIENT-HELD-DROP-KEY-DOUBLE-DROP, repro_check).
+    sent_player_actions: BTreeMap<u8, u64>,
     interest_measurement: Option<(Instant, Instant)>,
     interest_packet_bytes: BTreeMap<i32, u64>,
     ignored_presentation: BTreeMap<i32, u64>,
@@ -340,6 +346,7 @@ impl Session {
             commands: Vec::with_capacity(32),
             events: VecDeque::with_capacity(64),
             packet_counts: BTreeMap::new(),
+            sent_player_actions: BTreeMap::new(),
             interest_measurement: (std::env::var_os("KRASNOKAMEN_INTEREST_MEASURE").is_some())
                 .then(|| {
                     let now = Instant::now();
@@ -1113,6 +1120,12 @@ impl Session {
         }
         let network = self.network.as_ref().ok_or("not connected")?;
         for command in self.commands.drain(..) {
+            if command.id == sb::PLAYER_ACTION
+                && let Ok(ordinal) = crate::protocol::Reader::new(&command.payload.0).var()
+                && let Ok(ordinal) = u8::try_from(ordinal)
+            {
+                *self.sent_player_actions.entry(ordinal).or_default() += 1;
+            }
             network.send(command.id, command.payload.0)?;
         }
         Ok(())

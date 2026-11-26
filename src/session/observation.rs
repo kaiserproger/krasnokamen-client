@@ -409,6 +409,20 @@ impl Session {
         json!({"item_id":content.and_then(|content| content.item_names.get(&stack.id)),"count":stack.count,"name":name,
             "damage":stack.component("minecraft:damage").and_then(Value::as_i64).unwrap_or(0),"max_damage":stack.component("minecraft:max_damage").and_then(Value::as_i64).unwrap_or(0),"foil":foil,"enchantments":enchantments,"origin":"server_observed"})
     }
+    /// PLAYER_ACTION ordinals this session actually wrote, by wire ordinal, plus the two drop
+    /// kinds vanilla distinguishes (4 the whole stack, 5 one item; `write_action` sends
+    /// `action + 1`). Monotonic for the session: a scene diffs it around one physical press, which
+    /// is the only honest view of the serverbound drop path
+    /// (CLIENT-HELD-DROP-KEY-DOUBLE-DROP).
+    pub(crate) fn sent_actions_value(&self) -> Value {
+        let by_ordinal: std::collections::BTreeMap<String, u64> = self
+            .sent_player_actions
+            .iter()
+            .map(|(ordinal, count)| (ordinal.to_string(), *count))
+            .collect();
+        let count = |ordinal: u8| self.sent_player_actions.get(&ordinal).copied().unwrap_or(0);
+        json!({"player_action":by_ordinal,"drop_stack":count(4),"drop_item":count(5)})
+    }
     pub fn observation(&self) -> Observation {
         let entities =
             self.entities
