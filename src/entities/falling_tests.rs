@@ -176,7 +176,6 @@ fn falling_block_no_gravity_keeps_air_drag_without_gravity() {
 }
 
 #[test]
-#[ignore = "CLIENT-FALLING-BLOCK-PREDICTION-NO-MOTION-SPAN: filed red fence, no motion span is registered for a predicted fall"]
 fn falling_block_prediction_tracks_horizontal_query_padding_without_accumulating_spans() {
     let (mut store, world, content) = fixture();
     store.get_mut(41).unwrap().velocity = [0.2, 0., 0.];

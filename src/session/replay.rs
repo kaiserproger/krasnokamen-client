@@ -133,6 +133,7 @@ impl Session {
             self.world.set_view_distance(distance);
             self.scene.render_distance = distance;
         }
+        self.sync_entity_view_scale();
         Ok(())
     }
     /// Vanilla «Entity Distance» of a replay render (`--entity-distance`), not persisted.
@@ -147,6 +148,7 @@ impl Session {
             ));
         }
         self.entity_distance_scaling = scaling;
+        self.sync_entity_view_scale();
         Ok(())
     }
     pub(crate) fn replay_seek_phase(&mut self, phase: Option<SeekPhase>) -> Result<()> {

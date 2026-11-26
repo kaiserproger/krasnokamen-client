@@ -682,6 +682,7 @@ impl Session {
                 }
                 r.var()?;
                 self.server_view_distance = u32::try_from(r.var()?).ok();
+                self.sync_entity_view_scale();
                 r.var()?;
                 r.bool()?;
                 r.bool()?;
@@ -709,6 +710,7 @@ impl Session {
             cb::SET_CHUNK_CACHE_RADIUS => {
                 self.server_view_distance = u32::try_from(r.var()?).ok();
                 r.done()?;
+                self.sync_entity_view_scale();
             }
             cb::RESPAWN => {
                 self.spawn_info(r)?;
