@@ -31,7 +31,6 @@ const AUTH_PLUGIN: &str = "krasnokamen-auth";
 const READY_MARKER: &str = "is listening";
 const WORLD_FILE: &str = "krasnokamen-world.json";
 const TAIL_LINES: usize = 40;
-const START_TIMEOUT: Duration = Duration::from_secs(180);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -751,7 +750,9 @@ fn spawn_server(
         closed: 0,
     };
     loop {
-        match server.events.recv_timeout(START_TIMEOUT) {
+        // A live server may take arbitrarily long to prepare a fresh world.
+        // Its output readers and cancellation send the events that wake us.
+        match server.events.recv() {
             Ok(Event::Listening(Some(port))) => {
                 starting.store(false, Ordering::Release);
                 server.port = port;
@@ -777,7 +778,7 @@ fn spawn_server(
                 return Err("Cancelled".into());
             }
             Err(_) => {
-                let reason = server.crash_report("Server did not start in time");
+                let reason = server.crash_report("Server startup event stream closed");
                 let _ = server.stop();
                 return Err(reason);
             }
