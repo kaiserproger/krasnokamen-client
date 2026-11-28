@@ -4451,8 +4451,8 @@ fn append_item(
     }) {
         return append_depth_sorted_item(model, transform, display, out);
     }
-    // Opaque item faces need painter ordering because the overlay discards depth.
-    // Other layers retain their original composition order.
+    // Preserve layered/cutout and translucent models' original composition. Opaque
+    // item faces need painter ordering because the overlay discards depth.
     if model
         .quads
         .iter()
@@ -4464,15 +4464,6 @@ fn append_item(
         let positions = q
             .positions
             .map(|p| transform.transform_point3(Vec3::from_array(p)).to_array());
-        // Overlay triangles are double-sided and have no depth attachment. Cull
-        // the rear face of ordinary translucent/cutout item geometry before
-        // blending; GUI Y is inverted by the transform above.
-        if q.entity_material.is_none() && (q.layer != RenderLayer::Opaque || q.alpha < 1.) {
-            let [a, b, c, _] = positions.map(Vec3::from_array);
-            if (b - a).cross(c - a).z > 0. {
-                continue;
-            }
-        }
         append_item_quad(q, positions, display, out)?;
     }
     Ok(())
