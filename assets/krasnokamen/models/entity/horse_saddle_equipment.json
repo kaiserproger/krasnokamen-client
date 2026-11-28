@@ -1,27 +1,225 @@
 {
   "schema": 1,
   "id": "horse_saddle_equipment",
-  "texture": {"path": "entity/equipment/horse_saddle/saddle.png", "size": [64, 64]},
+  "texture": {
+    "path": "entity/equipment/horse_saddle/saddle.png",
+    "size": [
+      64,
+      64
+    ]
+  },
   "roles": {
-    "head": ["head_parts"]
+    "head": [
+      "head_parts"
+    ]
   },
   "bones": [
     {
-      "name": "body", "pivot": [0, 9.6984, 5.5], "scale": [1.1, 1.1, 1.1],
+      "name": "body",
+      "pivot": [
+        0,
+        11,
+        5
+      ],
       "cubes": [
-        {"origin": [-5, -8, -9], "size": [10, 9, 9], "uv": [26, 0], "inflate": 0.5}
+        {
+          "origin": [
+            -5,
+            -8,
+            -9
+          ],
+          "size": [
+            10,
+            9,
+            9
+          ],
+          "uv": [
+            26,
+            0
+          ],
+          "inflate": 0.5
+        }
       ]
     },
     {
-      "name": "head_parts", "pivot": [0, 1.9984, -13.2], "rotation": [30, 0, 0], "scale": [1.1, 1.1, 1.1],
+      "name": "head_parts",
+      "pivot": [
+        0,
+        4,
+        -12
+      ],
+      "rotation": [
+        30,
+        0,
+        0
+      ],
       "bones": [
         {
-          "name": "head", "pivot": [0, 0, 0],
+          "name": "head_saddle",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
           "cubes": [
-            {"origin": [-3, -11, -1.9], "size": [6, 5, 6], "uv": [1, 1], "inflate": 0.22},
-            {"origin": [-2, -11, -4], "size": [4, 5, 2], "uv": [19, 0], "inflate": 0.2},
-            {"origin": [2, -9, -6], "size": [1, 2, 2], "uv": [29, 5]},
-            {"origin": [-3, -9, -6], "size": [1, 2, 2], "uv": [29, 5]}
+            {
+              "origin": [
+                -3,
+                -11,
+                -1.9
+              ],
+              "size": [
+                6,
+                5,
+                6
+              ],
+              "uv": [
+                1,
+                1
+              ],
+              "inflate": 0.22
+            }
+          ]
+        },
+        {
+          "name": "mouth_saddle_wrap",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -2,
+                -11,
+                -4
+              ],
+              "size": [
+                4,
+                5,
+                2
+              ],
+              "uv": [
+                19,
+                0
+              ],
+              "inflate": 0.2
+            }
+          ]
+        },
+        {
+          "name": "left_saddle_mouth",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                2,
+                -9,
+                -6
+              ],
+              "size": [
+                1,
+                2,
+                2
+              ],
+              "uv": [
+                29,
+                5
+              ]
+            }
+          ]
+        },
+        {
+          "name": "right_saddle_mouth",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -3,
+                -9,
+                -6
+              ],
+              "size": [
+                1,
+                2,
+                2
+              ],
+              "uv": [
+                29,
+                5
+              ]
+            }
+          ]
+        },
+        {
+          "name": "left_saddle_line",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            -30,
+            0,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                3.1,
+                -6,
+                -8
+              ],
+              "size": [
+                0,
+                3,
+                16
+              ],
+              "uv": [
+                32,
+                2
+              ]
+            }
+          ]
+        },
+        {
+          "name": "right_saddle_line",
+          "pivot": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            -30,
+            0,
+            0
+          ],
+          "cubes": [
+            {
+              "origin": [
+                -3.1,
+                -6,
+                -8
+              ],
+              "size": [
+                0,
+                3,
+                16
+              ],
+              "uv": [
+                32,
+                2
+              ]
+            }
           ]
         }
       ]

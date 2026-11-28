@@ -1094,12 +1094,26 @@ mod tests {
                 &mut overlay_transforms,
             );
             for (index, bone) in overlay.bones.iter().enumerate() {
-                let base = horse.part_by_name[&bone.name];
-                assert_eq!(
-                    overlay_transforms[index], base_transforms[base],
-                    "joint {}",
-                    bone.name
-                );
+                match horse.part_by_name.get(&bone.name) {
+                    Some(&base) => assert_eq!(
+                        overlay_transforms[index], base_transforms[base],
+                        "joint {}",
+                        bone.name
+                    ),
+                    // The stirrup straps are vanilla saddle parts the base rig does not have:
+                    // they hang from `head_parts`, so their frame continues that joint.
+                    None => {
+                        let parent = bone
+                            .parent
+                            .unwrap_or_else(|| panic!("overlay bone {} without a base counterpart must be nested", bone.name));
+                        let anchor = horse.part_by_name[&overlay.bones[parent].name];
+                        assert_eq!(
+                            overlay_transforms[parent], base_transforms[anchor],
+                            "anchor {}",
+                            overlay.bones[parent].name
+                        );
+                    }
+                }
             }
         }
     }
