@@ -79,9 +79,13 @@ Baby zombie and husk chestplate caps now sample the covered region already
 used by the other baby humanoid armor shells. The authored
 `baby_zombie_and_husk_chest_shoulders_use_covered_atlas_region` regression
 checks both arms and both wearers; paired graphics are still required.
-Baby armour shells now sample every face at 1:1 texel density
-(`baby_armor_shell_faces_sample_texels_1_to_1`, all families and slots), and a
-visible leggings band remains above the boots in every baby family
+Baby armour shells carry the jar's own texel density, which is *not* 1:1:
+`baby_armor_shells_match_the_vanilla_baby_armor_meshes` (all families and
+slots) asserts every drawn box and face rectangle against
+`HumanoidModel.createBabyArmorMeshSet`, so a face's texels stretch only by the
+slot's own `BABY_*_ARMOR_DEFORMATION` (0.1-0.7 px, vanilla's size for every
+face) and never by a hand-fitted shell. The leggings band is the jar's exact
+1.9 px (1.5 px for the piglins), not merely positive
 (`baby_leggings_stay_visible_above_boots_in_every_family`). Both are source
 checks; the paired equipped frames are the visual acceptance.
 `camel_husk_rig_stays_geometry_identical_to_camel` locks the husk to the camel

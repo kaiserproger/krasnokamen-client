@@ -1929,13 +1929,21 @@ fn baby_leggings_stay_visible_above_boots_in_every_family() {
     // 26.3 chest shell: body box (-3, -3, -1.5) 6x5x3 at y=18. Feet shell: the boot cube
     // hangs at y+2.9 under its leg joint at y=20. Model +Y points down, so in front view the
     // visible leggings band is the boot's top edge minus the chestplate's bottom edge.
-    for kind in [
-        "drowned",
-        "husk",
-        "piglin",
-        "zombie",
-        "zombie_villager",
-        "zombified_piglin",
+    //
+    // The jar's own band is exact, not merely positive: the body's drawn bottom is
+    // 18 - 3.5 + 6 = 20.5 px for `BABY_OUTER_ARMOR_DEFORMATION` (-0.1, 0.5, 0.3) and
+    // 18 - 3.7 + 6.4 = 20.7 px for the piglin 0.7 growth, and the boot's drawn top is
+    // 20 + 2.9 - 0.5 = 22.4 px (22.2 px for the piglins), so vanilla shows 1.9 px
+    // (1.5 px for the piglins). A ">= 1 px" floor passed the hand-fitted pre-image in
+    // `client-shells-revert-red.log` (1.0 px zombie/drowned/piglin, 1.5 villager), so
+    // it could not witness MODEL-OPUS-N5; the row needs the jar's number per family.
+    for (kind, jar_band) in [
+        ("drowned", 1.9),
+        ("husk", 1.9),
+        ("piglin", 1.5),
+        ("zombie", 1.9),
+        ("zombie_villager", 1.9),
+        ("zombified_piglin", 1.5),
     ] {
         let chest = embedded(&model_id(&format!(
             "minecraft:{kind}#layer3/babyModelSet/chest"
@@ -1949,13 +1957,19 @@ fn baby_leggings_stay_visible_above_boots_in_every_family() {
             body.pivot[1] + body_cube.origin[1] + body_cube.size[1] + body_cube.inflate;
         for (leg, foot) in [("right_leg", "left_foot"), ("left_leg", "right_foot")] {
             let leg_bone = spec_bone(&feet.bones, leg).unwrap();
-            let foot_bone = spec_bone(&feet.bones, foot).unwrap();
-            let boot = &foot_bone.cubes[0];
-            let boot_top = leg_bone.pivot[1] + foot_bone.pivot[1] + boot.origin[1] - boot.inflate;
+            // The jar hangs the boot on its own foot part under the leg joint; the hand-fitted
+            // pre-image hung the cube on the leg joint itself, so a control still measures a band
+            // instead of panicking on a missing part.
+            let (hang, boot) = match spec_bone(&feet.bones, foot) {
+                Some(part) if !part.cubes.is_empty() => (part.pivot[1], &part.cubes[0]),
+                _ => (0., &leg_bone.cubes[0]),
+            };
+            let boot_top = leg_bone.pivot[1] + hang + boot.origin[1] - boot.inflate;
+            let band = boot_top - chest_bottom;
             assert!(
-                boot_top - chest_bottom >= 1.,
-                "{kind} {leg}: leggings band only {} px above the boots",
-                boot_top - chest_bottom
+                (band - jar_band).abs() < 1e-3,
+                "{kind} {leg}: leggings band {band} px (chest bottom {chest_bottom}, boot top \
+                 {boot_top}) is not the jar's {jar_band} px"
             );
         }
     }
