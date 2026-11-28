@@ -274,10 +274,10 @@ pub(super) fn execute(
     // being fenced forever by a revoked lease.
     // Capture errors end only that capture; watchdog/transport own lease loss.
     if let Err(error) = &result
-        && let Some(fence) = writer.as_ref().map(|writer| &writer.fence)
+        && !readonly
         && revoke_on_owner_error(error)
     {
-        core.revoke_lease("owner_error", Some(fence));
+        core.revoke("owner_error");
     }
     result
 }
