@@ -2277,6 +2277,11 @@ fn action_pose(models: &Models, e: &Entity, content: &Content, rig: &Rig) -> Vec
     out
 }
 
+/// A bone's authored rotation in `resources::transform`'s order (z, then y, then x).
+fn authored_rotation(z: f32, y: f32, x: f32) -> Mat4 {
+    Mat4::from_rotation_z(z) * Mat4::from_rotation_y(y) * Mat4::from_rotation_x(x)
+}
+
 #[test]
 fn animation_use_actions_follow_logical_hand_and_do_not_follow_item_model() {
     let (models, mut e, mut content) = action_fixture("minecraft:player");
@@ -2402,13 +2407,29 @@ fn animation_crossbow_charge_hold_release_and_identity_reset() {
     action_age(&models, &mut e, &content, 10);
     let rig = rig();
     let start = action_pose(&models, &e, &content, &rig);
+    // `AnimationUtils.animateCrossbowCharge` at zero progress: both arms at -0.97079635 pitch,
+    // the holding arm's yaw -0.8 and the pulling arm's +0.4 (lerp start).
+    assert_eq!(start[2], authored_rotation(0., -0.8, -0.97079635));
+    assert_eq!(start[3], authored_rotation(0., 0.4, -0.97079635));
     action_age(&models, &mut e, &content, 22);
     let pulling = action_pose(&models, &e, &content, &rig);
-    assert_ne!(
-        start[3], pulling[3],
-        "support arm pulls back while charging"
+    let progress = e
+        .source
+        .as_ref()
+        .and_then(|s| s.living.as_ref())
+        .map_or(0., |s| s.crossbow_pull(0.));
+    assert!(progress > 0. && progress < 1., "mid-charge: {progress}");
+    // The pulling arm's pitch lerps to -PI/2 and its yaw to 0.85 over the same progress; the
+    // holding arm keeps both constants.
+    assert_eq!(
+        pulling[3],
+        authored_rotation(
+            0.,
+            0.4 + 0.45 * progress,
+            -0.97079635 + progress * (0.97079635 - std::f32::consts::FRAC_PI_2),
+        )
     );
-    assert_eq!(start[2], pulling[2], "holding arm stays braced");
+    assert_eq!(pulling[2], start[2], "holding arm stays braced");
     e.observed_tick = 999;
     assert_eq!(
         pulling,
@@ -2424,6 +2445,13 @@ fn animation_crossbow_charge_hold_release_and_identity_reset() {
     let hold = action_pose(&models, &e, &content, &rig);
     assert_ne!(pulling[2], hold[2]);
     assert!(hold[2].transform_vector3(Vec3::Y).z < -0.8);
+    // `AnimationUtils.animateCrossbowHold` with a level head: holding -PI/2 + 0.1 and -0.3,
+    // shooting -1.5 and +0.6.
+    assert_eq!(
+        hold[2],
+        authored_rotation(0., -0.3, -std::f32::consts::FRAC_PI_2 + 0.1)
+    );
+    assert_eq!(hold[3], authored_rotation(0., 0.6, -1.5));
     e.equipment[0] = Some(action_stack(1, json!({})));
     let unloaded = action_pose(&models, &e, &content, &rig);
     assert!(unloaded[2].transform_vector3(Vec3::Y).y > 0.9);
@@ -2457,6 +2485,11 @@ fn animation_casting_is_distinct_from_crossbow_and_clears_on_received_spell_end(
     let casting = action_pose(&models, &e, &content, &rig);
     assert!(casting[2].transform_vector3(Vec3::Y).x < -0.6);
     assert!(casting[3].transform_vector3(Vec3::Y).x > 0.6);
+    // `IllagerModel.setupAnim` SPELLCASTING: both arms assigned at -+2.3561945 about z and
+    // `cos(ageInTicks * 0.6662) * 0.25` about x; the source age here is 10 ticks.
+    let wave = (10. * 0.6662f32).cos() * 0.25;
+    assert_eq!(casting[2], authored_rotation(2.3561945, 0., wave));
+    assert_eq!(casting[3], authored_rotation(-2.3561945, 0., wave));
     assert_ne!(charging[2], casting[2]);
     e.metadata.insert(17, Metadata::Byte(0));
     let stopped = action_pose(&models, &e, &content, &rig);

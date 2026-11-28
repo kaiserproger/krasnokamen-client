@@ -2234,19 +2234,25 @@ fn equipped_arm_rotations(
                     0.,
                 );
             }
+            // Source `AnimationUtils.animateCrossbowHold`: holding -PI/2 + head.x + 0.1 and
+            // y -side*0.3, shooting -1.5 + head.x and y +side*0.6; no z.
             ArmAction::CrossbowHold => {
-                arms[hold] = Vec3::new(head.x - 84_f32.to_radians(), head.y - side * 0.3, 0.);
-                arms[other] = Vec3::new(head.x - 86_f32.to_radians(), head.y + side * 0.6, 0.);
+                arms[hold] =
+                    Vec3::new(head.x - std::f32::consts::FRAC_PI_2 + 0.1, head.y - side * 0.3, 0.);
+                arms[other] = Vec3::new(head.x - 1.5, head.y + side * 0.6, 0.);
             }
+            // Source `AnimationUtils.animateCrossbowCharge`: both arms start at -0.97079635 with
+            // y -side*0.8 (holding) and +side*lerp(t, 0.4, 0.85) (pulling); the pulling arm then
+            // lerps its pitch to -PI/2 by the charge progress `t`.
             ArmAction::CrossbowCharge => {
                 let progress = e
                     .source
                     .as_ref()
                     .and_then(|s| s.living.as_ref())
                     .map_or(0., |s| s.crossbow_pull(partial));
-                arms[hold] = Vec3::new(-56_f32.to_radians(), -side * 0.8, 0.);
+                arms[hold] = Vec3::new(-0.97079635, -side * 0.8, 0.);
                 arms[other] = Vec3::new(
-                    -(56. + 34. * progress).to_radians(),
+                    -0.97079635 + progress * (-std::f32::consts::FRAC_PI_2 + 0.97079635),
                     side * (0.4 + 0.45 * progress),
                     0.,
                 );
@@ -2254,12 +2260,11 @@ fn equipped_arm_rotations(
             _ => {}
         }
     }
+    // Source `Evoker` -> `IllagerModel.setupAnim` SPELLCASTING: both arms are assigned at
+    // +-2.3561945 about z with xRot `cos(ageInTicks * 0.6662) * 0.25` and yRot 0.
     if int_at(e, ids.spell).is_some_and(|spell| spell != 0) {
-        let wave = (age * 0.65).cos() * 14_f32.to_radians();
-        arms = [
-            Vec3::new(wave, 0., 135_f32.to_radians()),
-            Vec3::new(wave, 0., -135_f32.to_radians()),
-        ];
+        let wave = (age * 0.6662).cos() * 0.25;
+        arms = [Vec3::new(wave, 0., 2.3561945), Vec3::new(wave, 0., -2.3561945)];
     }
     arms
 }
