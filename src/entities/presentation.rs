@@ -2066,8 +2066,6 @@ enum ArmAction {
     Item,
     Block,
     Bow,
-    CrossbowCharge,
-    CrossbowHold,
     Trident,
     Spear,
     Spyglass,
@@ -2079,7 +2077,6 @@ fn use_action(content: &Content, stack: &Stack) -> ArmAction {
     // Presentation-model overrides never change an item's behavior.
     match content.item_names.get(&stack.id).map(String::as_str) {
         Some("minecraft:bow") => return ArmAction::Bow,
-        Some("minecraft:crossbow") => return ArmAction::CrossbowCharge,
         Some("minecraft:trident") => return ArmAction::Trident,
         Some("minecraft:spyglass") => return ArmAction::Spyglass,
         Some("minecraft:goat_horn") => return ArmAction::Horn,
@@ -2091,7 +2088,6 @@ fn use_action(content: &Content, stack: &Stack) -> ArmAction {
         return match consumable["animation"].as_str().unwrap_or("eat") {
             "block" => ArmAction::Block,
             "bow" => ArmAction::Bow,
-            "crossbow" => ArmAction::CrossbowCharge,
             "trident" => ArmAction::Trident,
             "spyglass" => ArmAction::Spyglass,
             "toot_horn" => ArmAction::Horn,
@@ -2130,15 +2126,14 @@ fn equipped_arm_rotations(
     content: &Content,
     head: Vec3,
     gait: [f32; 2],
-    age: f32,
+    _age: f32,
     partial: f32,
 ) -> [Vec3; 2] {
     let mut arms = gait.map(|x| Vec3::new(x, 0., 0.));
     let main = usize::from(left_main_arm(models, e));
     let ids = models.ids(e);
     let flags = int_at(e, ids.living_flags).unwrap_or(0);
-    let charging = flag_at(e, ids.charging[0]) || flag_at(e, ids.charging[1]);
-    let using = flags & 1 != 0 || charging;
+    let using = flags & 1 != 0;
     let active = usize::from(flags & 2 != 0);
     let mut two_handed = None;
     for hand in 0..2 {
@@ -2149,17 +2144,6 @@ fn equipped_arm_rotations(
         arms[arm].x = arms[arm].x * 0.5 - 18_f32.to_radians();
         let action = if using && active == hand {
             use_action(content, stack)
-        } else if content
-            .item_names
-            .get(&stack.id)
-            .is_some_and(|n| n == "minecraft:crossbow")
-            && stack
-                .component("minecraft:charged_projectiles")
-                .and_then(Value::as_array)
-                .is_some_and(|p| !p.is_empty())
-            && e.animation.is_none()
-        {
-            ArmAction::CrossbowHold
         } else {
             ArmAction::Item
         };
@@ -2234,37 +2218,8 @@ fn equipped_arm_rotations(
                     0.,
                 );
             }
-            // Source `AnimationUtils.animateCrossbowHold`: holding -PI/2 + head.x + 0.1 and
-            // y -side*0.3, shooting -1.5 + head.x and y +side*0.6; no z.
-            ArmAction::CrossbowHold => {
-                arms[hold] =
-                    Vec3::new(head.x - std::f32::consts::FRAC_PI_2 + 0.1, head.y - side * 0.3, 0.);
-                arms[other] = Vec3::new(head.x - 1.5, head.y + side * 0.6, 0.);
-            }
-            // Source `AnimationUtils.animateCrossbowCharge`: both arms start at -0.97079635 with
-            // y -side*0.8 (holding) and +side*lerp(t, 0.4, 0.85) (pulling); the pulling arm then
-            // lerps its pitch to -PI/2 by the charge progress `t`.
-            ArmAction::CrossbowCharge => {
-                let progress = e
-                    .source
-                    .as_ref()
-                    .and_then(|s| s.living.as_ref())
-                    .map_or(0., |s| s.crossbow_pull(partial));
-                arms[hold] = Vec3::new(-0.97079635, -side * 0.8, 0.);
-                arms[other] = Vec3::new(
-                    -0.97079635 + progress * (-std::f32::consts::FRAC_PI_2 + 0.97079635),
-                    side * (0.4 + 0.45 * progress),
-                    0.,
-                );
-            }
             _ => {}
         }
-    }
-    // Source `Evoker` -> `IllagerModel.setupAnim` SPELLCASTING: both arms are assigned at
-    // +-2.3561945 about z with xRot `cos(ageInTicks * 0.6662) * 0.25` and yRot 0.
-    if int_at(e, ids.spell).is_some_and(|spell| spell != 0) {
-        let wave = (age * 0.6662).cos() * 0.25;
-        arms = [Vec3::new(wave, 0., 2.3561945), Vec3::new(wave, 0., -2.3561945)];
     }
     arms
 }
@@ -2576,7 +2531,6 @@ pub(super) fn role_pose(
     let blocking_arm = zombie_arms_raised
         .then(|| blocking_arm(e, models, content))
         .flatten();
-    let spell = int_at(e, ids.spell).is_some_and(|spell| spell != 0);
     let left_main = left_main_arm(models, e);
     let attack_hand = e
         .animation
@@ -2591,9 +2545,6 @@ pub(super) fn role_pose(
             scale: Vec3::ONE,
             offset: gait[arm],
         };
-        if spell {
-            map = AxisMap::set(gait[arm]);
-        }
         if (usize::from(left_main) ^ attack_hand) == arm
             && let Some(a) = attack
         {
@@ -2646,7 +2597,7 @@ pub(super) fn role_pose(
     RolePose {
         head: [pitch.to_radians(), yaw_rel.to_radians()],
         arms,
-        arm_pivot_z_zero: spell,
+        arm_pivot_z_zero: false,
         legs,
         riding: e.vehicle.is_some(),
         crouch: int_at(e, models.ids(e).pose) == Some(5),
