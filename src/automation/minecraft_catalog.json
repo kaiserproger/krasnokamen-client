@@ -228,7 +228,7 @@
  },
  {
   "name": "minecraft_list_entities",
-  "description": "List bounded client-visible entities near the player with stable ids, types, positions, and the same-thread client game_time.",
+  "description": "List bounded client-visible entities near the player with stable ids, types, positions, received passenger network IDs, and the same-thread client game_time.",
   "inputSchema": {
    "type": "object",
    "properties": {

@@ -246,6 +246,7 @@ fn list_entity_value(session: &Session, entity: &Entity) -> Result<Value> {
         value.as_object_mut().unwrap(),
         json!({
             "received_metadata": entity.metadata,
+            "passenger_ids": entity.passenger_ids,
             "received_baby": baby,
             "received_baby_status": baby_status,
             "cached_rig": rig,
@@ -1004,6 +1005,29 @@ mod attack_diag_tests {
             .apply(1, &mut Reader::new(&packet.0), content, 1)
             .unwrap();
         session.entities.models = models;
+    }
+
+    #[test]
+    fn entity_listing_reports_received_passenger_ids_without_local_entity() {
+        let (mut session, handle) = session([4.5, 4., 7.5]);
+        let mut packet = Writer::default();
+        packet.var(handle.network_id);
+        packet.var(1);
+        packet.var(81);
+        session
+            .entities
+            .apply(
+                crate::protocol::packet_ids::play::clientbound::SET_PASSENGERS,
+                &mut Reader::new(&packet.0),
+                session.content.as_ref().unwrap(),
+                1,
+            )
+            .unwrap();
+        let entity = session.entities.get(handle.network_id).unwrap();
+        assert_eq!(
+            list_entity_value(&session, entity).unwrap()["passenger_ids"],
+            json!([81])
+        );
     }
 
     #[test]

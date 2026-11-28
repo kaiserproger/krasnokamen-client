@@ -2,6 +2,10 @@
 
 ## Authority and implementation truth
 
+`minecraft_list_entities` reports received `passenger_ids` as network IDs,
+including the local player even when it is not a remote entity in the store.
+This is received attachment evidence, not proof that a rider can move the vehicle.
+
 ### Teleport before destination terrain
 
 `Player::eye_medium` preserves `Unloaded` separately from received air and
