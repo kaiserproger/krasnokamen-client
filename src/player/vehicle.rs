@@ -30,6 +30,42 @@ enum BoatStatus {
     UnderWater,
     FlowingWater,
 }
+
+/// Last actual boat-ground scan, retaining at most four distinct unheld columns.
+#[derive(serde::Serialize)]
+pub(crate) struct GroundScanObservation {
+    min: [i32; 3],
+    max_exclusive: [i32; 3],
+    unheld_cells: [Option<[i32; 3]>; 4],
+    truncated: bool,
+    reply: &'static str,
+}
+
+impl GroundScanObservation {
+    pub(crate) fn new(min: [i32; 3], max_exclusive: [i32; 3]) -> Self {
+        Self {
+            min,
+            max_exclusive,
+            unheld_cells: [None; 4],
+            truncated: false,
+            reply: "scanning",
+        }
+    }
+
+    fn note_unheld(&mut self, cell: [i32; 3]) {
+        let column = [cell[0].div_euclid(16), cell[2].div_euclid(16)];
+        if self.unheld_cells.iter().flatten().any(|seen| {
+            [seen[0].div_euclid(16), seen[2].div_euclid(16)] == column
+        }) {
+            return;
+        }
+        if let Some(slot) = self.unheld_cells.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(cell);
+        } else {
+            self.truncated = true;
+        }
+    }
+}
 #[derive(Debug)]
 pub(crate) struct SeatMotion {
     handle: Handle,
@@ -1148,6 +1184,7 @@ impl Player {
         content: &Content,
         b: Bounds,
     ) -> Result<(BoatStatus, f64, f32)> {
+        self.boat_ground_scan = None;
         let top = b.max[1] + 0.001;
         let mut under_source = false;
         for x in b.min[0].floor() as i32..b.max[0].ceil() as i32 {
@@ -1208,6 +1245,7 @@ impl Player {
         let mut count = 0u32;
         let min = ground.min.map(|n| n.floor() as i32 - 1);
         let max = ground.max.map(|n| n.ceil() as i32 + 1);
+        self.boat_ground_scan = Some(GroundScanObservation::new(min, max));
         for x in min[0]..max[0] {
             for z in min[2]..max[2] {
                 let edges = u8::from(x == min[0] || x == max[0] - 1)
@@ -1223,6 +1261,9 @@ impl Player {
                     // A cell of an unheld chunk is one solid cube on the server, and its
                     // default solid properties (friction 0.6) are the contact it forms.
                     let Some(s) = world.block(p) else {
+                        if world.chunk([p[0].div_euclid(16), p[2].div_euclid(16)]).is_none() {
+                            self.boat_ground_scan.as_mut().unwrap().note_unheld(p);
+                        }
                         let cube = Bounds {
                             min: p.map(f64::from),
                             max: p.map(|v| f64::from(v) + 1.),
@@ -1253,8 +1294,10 @@ impl Player {
             }
         }
         if count > 0 {
+            self.boat_ground_scan.as_mut().unwrap().reply = "land";
             Ok((BoatStatus::Land, level, total / count as f32))
         } else {
+            self.boat_ground_scan.as_mut().unwrap().reply = "air";
             Ok((BoatStatus::Air, level, 0.))
         }
     }
@@ -2064,6 +2107,39 @@ mod tests {
         let (status, _, friction) = player.boat_status(&world, &content, boat).unwrap();
         assert_eq!(status, BoatStatus::Land);
         assert!((friction - UNHELD_FRICTION).abs() < 1e-6, "{friction}");
+    }
+
+    #[test]
+    fn boat_ground_scan_records_actual_unheld_columns_and_reply() {
+        let world = unheld_border_world();
+        let content = Content::test_cube();
+        let mut player = Player::new();
+        let boat = Bounds::new([14.5, 1., -0.7, 17.5, 1.6, 0.7]);
+        player.boat_status(&world, &content, boat).unwrap();
+        let scan = player.boat_ground_scan.as_ref().unwrap();
+        assert_eq!(scan.min, [13, -1, -2]);
+        assert_eq!(scan.max_exclusive, [19, 2, 2]);
+        assert_eq!(scan.reply, "land");
+        assert!(!scan.truncated);
+        assert!(scan.unheld_cells.iter().flatten().any(|cell| {
+            cell[0].div_euclid(16) == 1 && cell[2].div_euclid(16) == 0
+        }));
+    }
+
+    #[test]
+    fn boat_ground_scan_bounds_distinct_columns_and_reports_truncation() {
+        let mut scan = GroundScanObservation::new([0, 0, 0], [100, 3, 100]);
+        scan.note_unheld([1, 0, 1]);
+        scan.note_unheld([2, 1, 2]);
+        for x in [16, 32, 48] {
+            scan.note_unheld([x, 0, 1]);
+        }
+        assert_eq!(scan.unheld_cells[0], Some([1, 0, 1]));
+        assert_eq!(scan.unheld_cells.iter().flatten().count(), 4);
+        assert!(!scan.truncated);
+        scan.note_unheld([64, 0, 1]);
+        assert!(scan.truncated);
+        assert_eq!(scan.unheld_cells.iter().flatten().count(), 4);
     }
 
     /// A mount whose own column is unheld keeps its predicted horizontal step: the underfoot

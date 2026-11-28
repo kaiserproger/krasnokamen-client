@@ -86,6 +86,7 @@ impl Session {
             "spawn_meshes_presented": presented,
         });
         value["inputs"] = json!({"held": self.keys});
+        value["boat_ground_scan"] = json!(self.player.boat_ground_scan);
         // CLIENT-HELD-DROP-KEY-DOUBLE-DROP: the serverbound view of the drop path, which
         // `minecraft_observe` publishes. Monotonic for the session; a scene diffs it around
         // one physical press (the dropped item entity and `packet_counts` cannot show it).
@@ -1370,6 +1371,28 @@ impl Session {
 mod debug_tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn observing_boat_ground_scan_twice_does_not_change_world() {
+        let mut session = crate::session::mining_start_tests::session();
+        session.player.boat_ground_scan = Some(crate::player::vehicle::GroundScanObservation::new(
+            [1, 2, 3], [4, 5, 6],
+        ));
+        let blocks = session.world.block_revision();
+        let lifecycle = session.world.chunk_lifecycle_revision();
+        let chunks: Vec<_> = session.world.chunks().map(|(pos, chunk)| (*pos, chunk.clone())).collect();
+        let first = session.minecraft_observation();
+        let second = session.minecraft_observation();
+        assert_eq!(first["boat_ground_scan"], second["boat_ground_scan"]);
+        assert_eq!(first["boat_ground_scan"]["min"], json!([1, 2, 3]));
+        assert_eq!(first["boat_ground_scan"]["max_exclusive"], json!([4, 5, 6]));
+        assert_eq!(session.world.block_revision(), blocks);
+        assert_eq!(session.world.chunk_lifecycle_revision(), lifecycle);
+        assert_eq!(session.world.chunk_count(), chunks.len());
+        for (pos, before) in chunks {
+            let after = session.world.chunks().find(|(key, _)| **key == pos).unwrap().1;
+            assert!(std::sync::Arc::ptr_eq(&before, after));
+        }
+    }
     #[test]
     fn fps_formats_from_render_metrics_and_missing_keys_omit() {
         let session = Session::new_mode("f3-test".into(), false);

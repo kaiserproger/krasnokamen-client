@@ -1,7 +1,7 @@
 [
  {
   "name": "minecraft_observe",
-  "description": "Read client-visible player, inventory, target, screen, loading readiness, singleplayer startup status, time, and recent chat state.",
+  "description": "Read client-visible player, inventory, target, screen, loading readiness, singleplayer startup status, time, recent chat, and the last actual boat ground scan (its block bounds, reply, and at most four distinct unheld columns).",
   "inputSchema": {
    "type": "object",
    "properties": {},

@@ -252,6 +252,7 @@ pub struct Player {
     pub corrections: u64,
     pub last_correction_distance: f64,
     pub movement_blocked: Option<String>,
+    pub(crate) boat_ground_scan: Option<vehicle::GroundScanObservation>,
     /// Ticks on which `predict` returned before any movement because `environment()` found no
     /// terrain (the "LocalPlayer waits for terrain" path). A player that never grounds while
     /// `feet_block_loaded`/`below_block_loaded` read loaded shows this counter advancing.
@@ -365,6 +366,7 @@ impl Default for Player {
             corrections: 0,
             last_correction_distance: 0.,
             movement_blocked: None,
+            boat_ground_scan: None,
             permission_level: None,
             rain_at_position: None,
             fishing_hook: None,
