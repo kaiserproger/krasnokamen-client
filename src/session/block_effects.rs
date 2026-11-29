@@ -20,6 +20,16 @@ impl super::Session {
         if !self.presentation {
             return Ok(false);
         }
+        if matches!(event, 2002 | 2007) {
+            let content = self.content.as_ref().ok_or("content unavailable")?;
+            return self.block_effects.potion(
+                content,
+                position,
+                data,
+                event == 2007,
+                self.client_tick ^ self.packet_sequence,
+            );
+        }
         if event != 2001 || data < 0 {
             return Ok(false);
         }
