@@ -1346,6 +1346,8 @@ impl Session {
         self.install_reloaded(content)
     }
     /// Installs an already-staged `Content` (resource reload or a server pack push).
+    /// Interaction tags belong to the connection's registry generation, not
+    /// the resource generation; a pack can arrive before Configuration finishes.
     pub(super) fn install_reloaded(
         &mut self,
         content: crate::protocol::content::Content,
@@ -1356,7 +1358,6 @@ impl Session {
             .ok_or("ui unavailable")?
             .reset_resources(&content)?;
         self.entities.activate_models(models.clone());
-        self.entities.configure_interaction_tags(&content)?;
         self.player.clear_visual_resources();
         self.player.set_visual_models(Arc::clone(&models));
         self.ui.as_mut().unwrap().set_entity_models(models);

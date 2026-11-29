@@ -1095,6 +1095,11 @@ existing pack without running cargo. A pack that exists but is stale still fails
 the per-model texture checks, which is how the 26.1.2 copy of `dist/resources`
 was caught.
 
+The `native-battle-pack-push` scene exercises a windowed reload before
+`FINISH_CONFIGURATION`. Resource reloads preserve received registry state;
+interaction tags bind only after Configuration publishes the holder tables and
+tags, or when Play publishes a tag update.
+
 ## Required workflow
 
 **describe/capabilities → exact instance/profile → baseline observe → fenced action → causal wait → observed result → capture → assertions/evidence → release control.**
