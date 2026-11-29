@@ -57,7 +57,7 @@ pub(super) fn append(
         light,
         ..
     } = frame;
-    let ItemFrameResources { cache, items, maps: _ } = resources;
+    let ItemFrameResources { cache, items, maps } = resources;
     let direction = match p::value(models, entity, "DATA_DIRECTION") {
         Some(value) => value.int().ok_or("item frame direction metadata invalid")?,
         None => entity.spawn_data,
@@ -67,10 +67,22 @@ pub(super) fn append(
         Some(Metadata::Item(stack)) if !stack.empty() => Some(stack),
         _ => None,
     };
+    let map = stack
+        .and_then(|stack| stack.component("minecraft:map_id"))
+        .map(|value| {
+            value
+                .as_i64()
+                .and_then(|id| i32::try_from(id).ok())
+                .filter(|id| *id >= 0)
+                .ok_or("invalid framed map id")
+        })
+        .transpose()?
+        .and_then(|id| maps.maps.get(&id));
     let invisible = p::number(models, entity, "DATA_SHARED_FLAGS_ID").unwrap_or(0) & 32 != 0;
     let glow = entity.type_name == "minecraft:glow_item_frame";
     // Clocks in frames follow received world time like the dropped clock does.
     let item_model = stack
+        .filter(|_| map.is_none())
         .map(|stack| match clock_context {
             Some(clock) => {
                 let mut state = clock.clone();
@@ -81,9 +93,7 @@ pub(super) fn append(
         })
         .transpose()?;
     if !invisible {
-        let map = stack.is_some_and(|stack| content.item_names.get(&stack.id)
-            .is_some_and(|name| name == "minecraft:filled_map"));
-        let model_name = match (glow, map) {
+        let model_name = match (glow, map.is_some()) {
             (false, false) => "minecraft:block/item_frame",
             (false, true) => "minecraft:block/item_frame_map",
             (true, false) => "minecraft:block/glow_item_frame",
@@ -105,7 +115,25 @@ pub(super) fn append(
     let rotation = p::number(models, entity, "DATA_ROTATION")
         .unwrap_or(0)
         .rem_euclid(8);
-    if let (Some(stack), Some(model)) = (stack, item_model) {
+    if let Some(map) = map {
+        // 26.3 ItemFrameRenderer.submit: map rotations are quarter turns,
+        // followed by 180 degrees, 1/128 scale and (-64,-64,-1) translation.
+        let surface = root
+            * Mat4::from_translation(Vec3::new(0., 0., if invisible { 0.5 } else { 0.4375 }))
+            * Mat4::from_rotation_z(
+                (rotation % 4) as f32 * std::f32::consts::FRAC_PI_2 + std::f32::consts::PI,
+            )
+            * Mat4::from_scale(Vec3::splat(1. / 128.))
+            * Mat4::from_translation(Vec3::new(-64., -64., -1.));
+        map.append_world_geometry(
+            content,
+            maps.text,
+            surface,
+            if glow { [15., 13.] } else { light },
+            true,
+            out,
+        )?;
+    } else if let (Some(stack), Some(model)) = (stack, item_model) {
         let item = root
             * Mat4::from_translation(Vec3::new(0., 0., if invisible { 0.5 } else { 0.4375 }))
             * Mat4::from_rotation_z(rotation as f32 * std::f32::consts::FRAC_PI_4)
