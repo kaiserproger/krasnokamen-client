@@ -694,7 +694,7 @@ fn composite(
                     ) {
                         return Err("armour material");
                     }
-                    worn.push((layers.rig, part));
+                    worn.push(part);
                 }
             }
         }
@@ -704,9 +704,9 @@ fn composite(
         texture,
         worn: worn
             .iter()
-            .map(|(rig, part)| {
+            .map(|part| {
                 (
-                    std::ptr::from_ref(*rig) as usize,
+                    std::ptr::from_ref(part.rig) as usize,
                     texture_key(part.texture),
                     part.color.map(f32::to_bits),
                     part.material as u8,
@@ -728,8 +728,8 @@ fn composite(
                 material: EntityMaterial::EntityCutout,
                 body: true,
             }];
-            parts.extend(worn.iter().map(|(rig, part)| Part::Rig {
-                rig,
+            parts.extend(worn.iter().map(|part| Part::Rig {
+                rig: part.rig,
                 texture: part.texture,
                 color: part.color,
                 material: part.material,

@@ -1,3 +1,88 @@
+#[test]
+fn battle_surcoat_keeps_armour_and_shows_authored_heraldry_on_both_faces() {
+    let (store, models, mut content, mut cache) = humanoid_fixture("minecraft:husk");
+    let designs = [
+        (
+            "red",
+            6,
+            &include_bytes!(
+                "../../assets/battle_video/assets/krasnokamen_battle/textures/entity/equipment/humanoid/red_surcoat.png"
+            )[..],
+        ),
+        (
+            "blue",
+            7,
+            &include_bytes!(
+                "../../assets/battle_video/assets/krasnokamen_battle/textures/entity/equipment/humanoid/blue_surcoat.png"
+            )[..],
+        ),
+    ];
+    for (side, layer, png) in designs {
+        let texture = format!("entity/equipment/humanoid/{side}_surcoat");
+        content.insert_test_resource(
+            &format!("assets/krasnokamen_battle/textures/{texture}.png"),
+            png,
+        );
+        content.insert_test_texture(
+            &format!("krasnokamen_battle:{texture}"),
+            TextureRegion {
+                layer,
+                uv: [0., 0., 1., 1.],
+                width: 256,
+                height: 128,
+            },
+        );
+    }
+    let e = store.get(4).unwrap();
+    let chest = e.equipment_value(4).unwrap();
+    let frame = Frame {
+        models: &models,
+        content: &content,
+        root: Mat4::from_translation(glam::Vec3::new(4., 8., 16.)),
+        tick: 2,
+        partial: 0.,
+        light: [15.; 2],
+    };
+    let mut armour = DynamicGeometry::default();
+    assert!(cache.append(e, 4, chest, frame, &mut armour).unwrap());
+    assert!(!armour.vertices.is_empty());
+    for (side, layer, _) in designs {
+        let mut stack = chest.clone();
+        Arc::make_mut(&mut stack.components).insert(
+            "minecraft:custom_data".into(),
+            serde_json::json!({"krasnokamen_battle:surcoat":format!("krasnokamen_battle:{side}_surcoat")}),
+        );
+        let mut out = DynamicGeometry::default();
+        assert!(cache.append(e, 4, &stack, frame, &mut out).unwrap());
+        let (base, cloth) = out.vertices.split_at(armour.vertices.len());
+        for (actual, original) in base.iter().zip(&armour.vertices) {
+            assert_eq!(actual.position, original.position);
+            assert_eq!(actual.texture_layer, original.texture_layer);
+        }
+        assert!(cloth.iter().all(|v| v.texture_layer == layer && v.color == [1.; 3]));
+        let (w, h, rgba) = content
+            .texture_pixels(&format!("krasnokamen_battle:entity/equipment/humanoid/{side}_surcoat"))
+            .unwrap();
+        for sign in [-1., 1.] {
+            let face = cloth
+                .chunks_exact(4)
+                .find(|q| q[0].normal[2] * sign > 0.9)
+                .expect("a cloth face on each side of the torso");
+            assert!(face.iter().all(|v| (v.position[2] - 16.) * sign > 3. / 16.));
+            let u = face.iter().map(|v| v.uv[0]).sum::<f32>() / 4.;
+            let v = face.iter().map(|v| v.uv[1]).sum::<f32>() / 4.;
+            let pixel = |u, v| {
+                let offset = ((v * h as f32) as usize * w as usize + (u * w as f32) as usize) * 4;
+                &rgba[offset..offset + 4]
+            };
+            let mark = pixel(u, v);
+            assert!(mark[0] > 180 && mark[1] > 180 && mark[2] > 160 && mark[3] == 255);
+            let field = pixel(u - 0.055, v);
+            assert!(if side == "red" { field[0] > field[2] } else { field[2] > field[0] });
+        }
+    }
+}
+
 mod wearables {
     use super::*;
     use crate::protocol::{Reader, Writer};
