@@ -252,6 +252,11 @@ impl Cache {
         if animal && !models.has_authored_rig(key) {
             return Err(format!("animal equipment rig not activated: {key}"));
         }
+        let surcoat = if slot == 4 && !baby && !stand {
+            battle_surcoat(stack, models, content)
+        } else {
+            None
+        };
         self.activate(content, asset, kind);
         if self.assets[asset][kind]
             .as_ref()
@@ -290,16 +295,18 @@ impl Cache {
             dyed,
             foil,
             trim,
+            surcoat,
         }))
     }
 
     /// Rig styles of `worn` in source emission order: each colored layer, the glint
-    /// after the first of them (`ArmorEntityGlint`, wrapped coordinates), then the trim.
-    pub(super) fn parts(
+    /// after the first of them (`ArmorEntityGlint`, wrapped coordinates), the trim,
+    /// and finally the separate cloth worn over battle armour.
+    pub(super) fn parts<'a>(
         &self,
-        worn: &WornLayers<'_>,
+        worn: &WornLayers<'a>,
         glint: Option<TextureRegion>,
-    ) -> Vec<WornPart> {
+    ) -> Vec<WornPart<'a>> {
         let layers = self.assets[worn.asset][worn.kind]
             .as_ref()
             .ok()
@@ -311,12 +318,14 @@ impl Cache {
                 continue;
             };
             parts.push(WornPart {
+                rig: worn.rig,
                 texture: layer.texture,
                 color,
                 material: EntityMaterial::ArmorCutoutNoCull,
             });
             if glint_pending && let Some(texture) = glint {
                 parts.push(WornPart {
+                    rig: worn.rig,
                     texture,
                     color,
                     material: EntityMaterial::ArmorEntityGlint,
@@ -326,6 +335,7 @@ impl Cache {
         }
         if let Some((texture, decal)) = worn.trim {
             parts.push(WornPart {
+                rig: worn.rig,
                 texture,
                 color: [1.; 3],
                 material: if decal {
@@ -335,6 +345,7 @@ impl Cache {
                 },
             });
         }
+        parts.extend(worn.surcoat);
         parts
     }
 
@@ -368,20 +379,24 @@ impl Cache {
         } else {
             None
         };
-        p::evaluate_rig(
-            worn.rig,
-            e,
-            models,
-            content,
-            tick,
-            partial,
-            root,
-            &mut self.transforms,
-        );
+        let mut rig = None;
         for part in self.parts(&worn, glint) {
+            if !rig.is_some_and(|current| std::ptr::eq(current, part.rig)) {
+                p::evaluate_rig(
+                    part.rig,
+                    e,
+                    models,
+                    content,
+                    tick,
+                    partial,
+                    root,
+                    &mut self.transforms,
+                );
+                rig = Some(part.rig);
+            }
             let start = out.vertices.len();
             p::emit_rig(
-                worn.rig,
+                part.rig,
                 &self.transforms,
                 p::RigStyle {
                     tex: part.texture,
@@ -429,12 +444,40 @@ pub(super) struct WornLayers<'a> {
     dyed: i32,
     pub foil: bool,
     trim: Option<(TextureRegion, bool)>,
+    surcoat: Option<WornPart<'a>>,
 }
 
-pub(super) struct WornPart {
+#[derive(Clone, Copy)]
+pub(super) struct WornPart<'a> {
+    pub rig: &'a Rig,
     pub texture: TextureRegion,
     pub color: [f32; 3],
     pub material: EntityMaterial,
+}
+
+/// Only the two authored battle designs select cloth. Without the optional
+/// battle pack, the underlying worn armour still resolves on its own.
+fn battle_surcoat<'a>(
+    stack: &Stack,
+    models: &'a Models,
+    content: &Content,
+) -> Option<WornPart<'a>> {
+    let texture =
+        match stack.component("minecraft:custom_data")?["krasnokamen_battle:surcoat"].as_str()? {
+            "krasnokamen_battle:red_surcoat" => {
+                "krasnokamen_battle:entity/equipment/humanoid/red_surcoat"
+            }
+            "krasnokamen_battle:blue_surcoat" => {
+                "krasnokamen_battle:entity/equipment/humanoid/blue_surcoat"
+            }
+            _ => return None,
+        };
+    Some(WornPart {
+        rig: models.rig("minecraft:battle_surcoat#main"),
+        texture: content.texture(texture)?,
+        color: [1.; 3],
+        material: EntityMaterial::ArmorCutoutNoCull,
+    })
 }
 
 fn trim_holder<'a>(

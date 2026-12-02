@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "id": "battle_surcoat",
+  "texture": {
+    "path": "entity/equipment/humanoid/red_surcoat.png",
+    "size": [
+      64,
+      32
+    ]
+  },
+  "bones": [
+    {
+      "name": "body",
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "cubes": [
+        {
+          "origin": [
+            -4.4,
+            0.7,
+            -4.4
+          ],
+          "size": [
+            8.8,
+            15.5,
+            9.1
+          ],
+          "faces": {
+            "front": [
+              20,
+              17,
+              28,
+              32
+            ],
+            "back": [
+              20,
+              17,
+              28,
+              32
+            ],
+            "right": [
+              16,
+              17,
+              20,
+              32
+            ],
+            "left": [
+              28,
+              17,
+              32,
+              32
+            ],
+            "up": [
+              20,
+              16,
+              28,
+              17
+            ],
+            "down": [
+              32,
+              31,
+              40,
+              32
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
