@@ -3502,7 +3502,7 @@ pub fn special_item(
     content: &Content,
     stack: &Stack,
     special: &Value,
-    profiles: Option<&BTreeMap<String, super::PlayerProfile>>,
+    _profiles: Option<&BTreeMap<String, super::PlayerProfile>>,
 ) -> Result<BakedModel> {
     let kind = special["type"]
         .as_str()
@@ -3514,7 +3514,6 @@ pub fn special_item(
                 .component("minecraft:banner_patterns")
                 .and_then(Value::as_array)
                 .is_some_and(|patterns| !patterns.is_empty()));
-    let mut head_skin = None;
     let (rig, texture_name) = match kind {
         "shield" => (
             "minecraft:shield#main",
@@ -3588,19 +3587,10 @@ pub fn special_item(
                     "minecraft:dragon_skull#main",
                     "entity/enderdragon/dragon".to_owned(),
                 ),
-                "player" => {
-                    // The item's own property is resolved asynchronously; until publication
-                    // it keeps the default skin, without borrowing another player's texture.
-                    if let Some(profile) = stack.component("minecraft:profile")
-                        && let Ok(skin) = super::profiles::head_skin(content, profiles, profile)
-                    {
-                        head_skin = Some(skin);
-                    }
-                    (
-                        "minecraft:player_head#main",
-                        "entity/player/wide/steve".to_owned(),
-                    )
-                }
+                "player" => (
+                    "minecraft:player_head#main",
+                    "entity/player/wide/steve".to_owned(),
+                ),
                 _ => return Err(format!("unknown special head family {kind}")),
             }
         }
@@ -3635,10 +3625,7 @@ pub fn special_item(
         }
     }
     let rig = models.rig(rig);
-    let tex = match head_skin {
-        Some(region) => region,
-        None => texture(content, &texture_name)?,
-    };
+    let tex = texture(content, &texture_name)?;
     let mut model = BakedModel::default();
     let mut banner_layers = Vec::new();
     if kind == "banner" || shield_patterned {
