@@ -462,13 +462,16 @@ fn battle_surcoat<'a>(
     models: &'a Models,
     content: &Content,
 ) -> Option<WornPart<'a>> {
-    let texture = match stack.component("minecraft:custom_data")?["krasnokamen_battle:surcoat"]
-        .as_str()?
-    {
-        "krasnokamen_battle:red_surcoat" => "krasnokamen_battle:entity/equipment/humanoid/red_surcoat",
-        "krasnokamen_battle:blue_surcoat" => "krasnokamen_battle:entity/equipment/humanoid/blue_surcoat",
-        _ => return None,
-    };
+    let texture =
+        match stack.component("minecraft:custom_data")?["krasnokamen_battle:surcoat"].as_str()? {
+            "krasnokamen_battle:red_surcoat" => {
+                "krasnokamen_battle:entity/equipment/humanoid/red_surcoat"
+            }
+            "krasnokamen_battle:blue_surcoat" => {
+                "krasnokamen_battle:entity/equipment/humanoid/blue_surcoat"
+            }
+            _ => return None,
+        };
     Some(WornPart {
         rig: models.rig("minecraft:battle_surcoat#main"),
         texture: content.texture(texture)?,
