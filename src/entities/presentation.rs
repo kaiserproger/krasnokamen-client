@@ -1929,6 +1929,32 @@ pub(super) fn draw_entity(
                         .unrendered
                         .insert(format!("{}:outer", entity.type_name), reason);
                 }
+                if entity.type_name == "minecraft:slime" {
+                    let shell = super::krasnokamen_models::authored("minecraft:slime_outer#main")
+                        .ok_or("missing authored slime outer rig")?;
+                    evaluate_rig(
+                        shell,
+                        entity,
+                        models,
+                        content,
+                        tick,
+                        partial,
+                        matrix,
+                        store.transforms,
+                    );
+                    emit_rig(
+                        shell,
+                        store.transforms,
+                        crate::entities::presentation::RigStyle {
+                            tex,
+                            color: [1.; 3],
+                            layer: EntityMaterial::EntityTranslucent,
+                            alpha: 1.,
+                            light,
+                        },
+                        out,
+                    )?;
+                }
                 if entity.type_name == "minecraft:breeze" {
                     let wind = super::krasnokamen_models::authored("minecraft:breeze_wind#main")
                         .ok_or("missing authored breeze wind rig")?;
