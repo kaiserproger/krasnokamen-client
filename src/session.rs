@@ -1239,9 +1239,6 @@ impl Session {
         if self.phase != "play" || !self.player.pose_known {
             return changed;
         }
-        if self.server_frozen && self.step_ticks <= 0 {
-            return changed;
-        }
         self.client_tick += 1;
         let world_advances = !self.server_frozen || self.step_ticks > 0;
         if !world_advances
