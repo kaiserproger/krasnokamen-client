@@ -1,0 +1,12 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "krasnokamen_battle:holy_surcoat_base"
+      },
+      {
+        "texture": "krasnokamen_battle:blue_surcoat_tabard"
+      }
+    ]
+  }
+}

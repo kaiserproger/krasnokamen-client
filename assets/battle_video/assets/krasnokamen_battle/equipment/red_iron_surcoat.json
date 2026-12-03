@@ -1,0 +1,12 @@
+{
+  "layers": {
+    "humanoid": [
+      {
+        "texture": "minecraft:iron"
+      },
+      {
+        "texture": "krasnokamen_battle:red_surcoat_tabard"
+      }
+    ]
+  }
+}
