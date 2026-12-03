@@ -859,8 +859,24 @@ impl App {
                             .send(Err("connect_requires_explicit_offline-test_profile".into()));
                         continue;
                     }
+                    // The private lease-navigation gate puts cancellation's own ReleaseAll
+                    // immediately before the replacement's real input in this owner turn.
+                    let handoff_release = self
+                        .automation
+                        .as_ref()
+                        .and_then(|server| server.take_handoff_release(name, arguments));
+                    let handoff = handoff_release.is_some();
+                    if let Some(release) = handoff_release
+                        && let Err(error) = self.session.command(release)
+                    {
+                        let _ = request.reply.send(Err(error));
+                        continue;
+                    }
                     match minecraft::start(&mut self.session, name, arguments) {
                         Ok(minecraft::Outcome::Complete(mut value)) => {
+                            if handoff && let Some(server) = &self.automation {
+                                server.handoff_replacement_applied();
+                            }
                             // The renderer owns data.render in the shared observation; mirror
                             // it into minecraft_observe so F3/drawn-index assertions read it.
                             if name == "minecraft_observe" {

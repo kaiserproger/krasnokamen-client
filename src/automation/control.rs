@@ -71,6 +71,7 @@ pub(super) struct Core {
     pub profile: String,
     pub instance: String,
     pub artifact_dir: std::path::PathBuf,
+    pub lease_handoff: Option<Box<super::lease_handoff::LeaseHandoff>>,
 }
 
 pub(super) struct WriterAction<'a> {
@@ -188,7 +189,14 @@ impl Core {
             };
             if current {
                 Self::take_lease(&mut c, reason);
-                self.queue_release_all(&mut c);
+                if let Some(handoff) = &self.lease_handoff {
+                    let release = Command::Input(InputIntent::ReleaseAll);
+                    if let Some(release) = handoff.defer_release(reason, release) {
+                        self.queue_input(&mut c, release);
+                    }
+                } else {
+                    self.queue_release_all(&mut c);
+                }
             }
         }
         self.notify();

@@ -121,6 +121,11 @@ pub(super) fn execute(
         Some(observation.dimension_epoch.clone())
     };
     drop(observation);
+    if name == "minecraft_press_inputs"
+        && let Some(handoff) = &core.lease_handoff
+    {
+        handoff.arm(args, cancelled);
+    }
     let command = match name {
         "client_capture" => Command::Capture {
             name: args["name"].as_str().ok_or("name_required")?.into(),
@@ -243,6 +248,11 @@ pub(super) fn execute(
             return Err("owner_result_unknown".into());
         }
     };
+    if let Some(handoff) = &core.lease_handoff
+        && result.as_ref().is_err_and(|error| error == "cancelled")
+    {
+        handoff.park_cancelled(cancelled)?;
+    }
     if ui_respawn
         && result.is_ok()
         && let Some(fence) = &mut respawn_fence
