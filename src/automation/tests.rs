@@ -40,6 +40,7 @@ pub(super) fn client() -> (Arc<Core>, mpsc::Receiver<crate::api::Request>) {
             profile: "test".into(),
             instance: "test".into(),
             artifact_dir: Default::default(),
+            lease_handoff: None,
         }),
         receiver,
     )

@@ -102,6 +102,24 @@ impl Server {
             .filter(|l| l.expires > Instant::now())
             .map(|l| format!("{} [observe/control/capture]", l.controller))
     }
+
+    pub(crate) fn take_handoff_release(
+        &self,
+        name: &str,
+        args: &Value,
+    ) -> Option<crate::api::Command> {
+        self.transport
+            .core
+            .lease_handoff
+            .as_ref()?
+            .take_release(name, args)
+    }
+
+    pub(crate) fn handoff_replacement_applied(&self) {
+        if let Some(handoff) = &self.transport.core.lease_handoff {
+            handoff.replacement_applied();
+        }
+    }
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -201,6 +219,10 @@ pub fn start(
         let _ = fs::remove_file(&token_file);
         return Err(e);
     }
+    let lease_handoff = (config.allow_control
+        && config.profile == "offline-test"
+        && std::env::var("KRASNOKAMEN_TEST_LEASE_HANDOFF").as_deref() == Ok("1"))
+    .then(Box::default);
     let core = Arc::new(Core {
         shared,
         sender,
@@ -210,6 +232,7 @@ pub fn start(
         profile: config.profile,
         instance,
         artifact_dir: artifact,
+        lease_handoff,
     });
     let transport = Arc::new(Transport {
         core: core.clone(),
@@ -838,6 +861,14 @@ impl Transport {
         let result = match method {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools":self.core.tools()})),
+            "harness/lease_handoff" if let Some(handoff) = &self.core.lease_handoff => {
+                match params["step"].as_str() {
+                    Some("wait") => handoff.wait_parked(),
+                    Some("resume") => handoff.resume(),
+                    _ => Err("unknown lease handoff step"),
+                }
+                .map_err(|message| error(id.clone(), -32602, message))
+            }
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or_default();
                 let args = params

@@ -1,6 +1,7 @@
 //! Opt-in, local-only MCP automation; all effects go through the window/session owner.
 mod catalog;
 mod control;
+mod lease_handoff;
 #[cfg(test)]
 mod tests;
 mod tools;
