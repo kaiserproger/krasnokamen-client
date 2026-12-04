@@ -598,6 +598,16 @@ impl Session {
                 self.inventory
                     .configure_mount(entity_id, &entity.type_name)?;
             }
+            if id == cb::RECIPE_BOOK_ADD {
+                // Each notification names an entry just installed by inventory.apply.
+                // Drain in packet order, including on sessions without presentation.
+                let notifications = self.inventory.recipe_notifications.drain(..);
+                if let Some(ui) = &mut self.ui {
+                    for id in notifications {
+                        ui.raise_recipe_toast(&self.inventory.recipes[&id], content)?;
+                    }
+                }
+            }
             self.container_packet_version += 1;
             handled = true;
         }
