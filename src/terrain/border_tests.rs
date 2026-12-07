@@ -17,6 +17,9 @@ use crate::protocol::world::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, atomic::AtomicU64};
 
+#[path = "sign_oracle_tests.rs"]
+mod sign_oracle_tests;
+
 const AIR: u32 = 0;
 const CUBE: u32 = 1;
 const BYTE_LIMIT: usize = 8 * 1024 * 1024;
