@@ -2277,6 +2277,10 @@ fn action_pose(models: &Models, e: &Entity, content: &Content, rig: &Rig) -> Vec
     out
 }
 
+fn arm_rotation(z: f32, y: f32, x: f32) -> Mat4 {
+    Mat4::from_rotation_z(z) * Mat4::from_rotation_y(y) * Mat4::from_rotation_x(x)
+}
+
 #[test]
 fn animation_use_actions_follow_logical_hand_and_do_not_follow_item_model() {
     let (models, mut e, mut content) = action_fixture("minecraft:player");
@@ -2402,17 +2406,32 @@ fn animation_crossbow_charge_hold_release_and_identity_reset() {
     action_age(&models, &mut e, &content, 10);
     let rig = rig();
     let start = action_pose(&models, &e, &content, &rig);
-    action_age(&models, &mut e, &content, 22);
-    let pulling = action_pose(&models, &e, &content, &rig);
-    assert_ne!(
-        start[3], pulling[3],
-        "support arm pulls back while charging"
-    );
+    // Local 26.3 AnimationUtils, right-handed at charge start.
+    assert_eq!(start[2], arm_rotation(0., -0.8, -0.970_796_35));
+    assert_eq!(start[3], arm_rotation(0., 0.4, -0.970_796_35));
+    action_age(&models, &mut e, &content, 26);
+    let during_charge = |entity: &Entity| {
+        let mut out = Vec::new();
+        presentation::evaluate_rig(
+            &rig,
+            entity,
+            &models,
+            &content,
+            0,
+            0.375,
+            Mat4::IDENTITY,
+            &mut out,
+        );
+        out
+    };
+    let pulling = during_charge(&e);
+    // 16.375 ticks into the unenchanted charge, sampled from the stock 26.3 rig.
+    assert_eq!(pulling[3], arm_rotation(0., 0.694_75, -1.363_796_4));
     assert_eq!(start[2], pulling[2], "holding arm stays braced");
     e.observed_tick = 999;
     assert_eq!(
         pulling,
-        action_pose(&models, &e, &content, &rig),
+        during_charge(&e),
         "movement receipt does not restart use"
     );
     e.metadata.insert(8, Metadata::Byte(0));
@@ -2420,15 +2439,17 @@ fn animation_crossbow_charge_hold_release_and_identity_reset() {
         1,
         json!({"minecraft:charged_projectiles":[{"id":"minecraft:arrow"}]}),
     ));
-    action_age(&models, &mut e, &content, 23);
+    action_age(&models, &mut e, &content, 27);
     let hold = action_pose(&models, &e, &content, &rig);
     assert_ne!(pulling[2], hold[2]);
     assert!(hold[2].transform_vector3(Vec3::Y).z < -0.8);
+    assert_eq!(hold[2], arm_rotation(0., -0.3, -1.470_796_3));
+    assert_eq!(hold[3], arm_rotation(0., 0.6, -1.5));
     e.equipment[0] = Some(action_stack(1, json!({})));
     let unloaded = action_pose(&models, &e, &content, &rig);
     assert!(unloaded[2].transform_vector3(Vec3::Y).y > 0.9);
     e.metadata.insert(8, Metadata::Byte(1));
-    action_age(&models, &mut e, &content, 24);
+    action_age(&models, &mut e, &content, 28);
     assert_eq!(start, action_pose(&models, &e, &content, &rig));
     e.source = Some(source_state::SourceState::new(&e, &models).unwrap());
     assert_eq!(
@@ -2457,6 +2478,9 @@ fn animation_casting_is_distinct_from_crossbow_and_clears_on_received_spell_end(
     let casting = action_pose(&models, &e, &content, &rig);
     assert!(casting[2].transform_vector3(Vec3::Y).x < -0.6);
     assert!(casting[3].transform_vector3(Vec3::Y).x > 0.6);
+    // Local 26.3 IllagerModel at age 10; the pitch is Mth.cos, not cosf.
+    assert_eq!(casting[2], arm_rotation(2.356_194_5, 0., 0.232_277_51));
+    assert_eq!(casting[3], arm_rotation(-2.356_194_5, 0., 0.232_277_51));
     assert_ne!(charging[2], casting[2]);
     e.metadata.insert(17, Metadata::Byte(0));
     let stopped = action_pose(&models, &e, &content, &rig);
@@ -2499,6 +2523,20 @@ fn animation_roleless_named_parts_move_without_erasing_authored_orientation() {
                 Mat4::from_rotation_y(rig.bones[bone].rotation.y).transform_vector3(Vec3::X);
             assert!((later[bone].transform_vector3(Vec3::X) - rest_yaw).length() < 1e-4);
         }
+    }
+    let (models, mut e, content) = action_fixture("minecraft:pufferfish");
+    for (rig_name, part) in [
+        ("pufferfish_small", "right_fin"),
+        ("pufferfish_medium", "right_blue_fin"),
+        ("pufferfish", "right_fin"),
+    ] {
+        let rig = krasnokamen_models::authored(&format!("minecraft:{rig_name}#main")).unwrap();
+        let bone = rig.part_by_name[part];
+        e.source.as_mut().unwrap().age = 1;
+        let first = action_pose(&models, &e, &content, rig);
+        e.source.as_mut().unwrap().age = 9;
+        let later = action_pose(&models, &e, &content, rig);
+        assert_ne!(first[bone], later[bone], "{rig_name}:{part}");
     }
 }
 

@@ -1125,6 +1125,18 @@ fn cow_horn_cube_and_humanoid_hat_follow_the_26_3_layers() {
     }
 }
 
+#[test]
+fn cat_left_leg_front_texels_keep_their_authored_handedness() {
+    let cat = rig("cat");
+    for leg in ["left_hind_leg", "left_front_leg"] {
+        let front = face(cat, leg, -Vec3::Z);
+        assert!(
+            texture_right(front).x > 0.,
+            "cat {leg}: increasing U must point toward positive model X"
+        );
+    }
+}
+
 // MODEL-OPUS-N8: left/right mirror flags now come from the 26.3 layers. Each tuple is
 // (rig, bone, expected mirror flags per cube) as the dump bakes them; the pre-fix rigs
 // carried the opposite flags on these cubes.

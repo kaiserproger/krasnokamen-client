@@ -2235,8 +2235,12 @@ fn equipped_arm_rotations(
                 );
             }
             ArmAction::CrossbowHold => {
-                arms[hold] = Vec3::new(head.x - 84_f32.to_radians(), head.y - side * 0.3, 0.);
-                arms[other] = Vec3::new(head.x - 86_f32.to_radians(), head.y + side * 0.6, 0.);
+                arms[hold] = Vec3::new(
+                    head.x - std::f32::consts::FRAC_PI_2 + 0.1,
+                    head.y - side * 0.3,
+                    0.,
+                );
+                arms[other] = Vec3::new(head.x - 1.5, head.y + side * 0.6, 0.);
             }
             ArmAction::CrossbowCharge => {
                 let progress = e
@@ -2244,10 +2248,11 @@ fn equipped_arm_rotations(
                     .as_ref()
                     .and_then(|s| s.living.as_ref())
                     .map_or(0., |s| s.crossbow_pull(partial));
-                arms[hold] = Vec3::new(-56_f32.to_radians(), -side * 0.8, 0.);
+                let pitch = -0.970_796_35;
+                arms[hold] = Vec3::new(pitch, -side * 0.8, 0.);
                 arms[other] = Vec3::new(
-                    -(56. + 34. * progress).to_radians(),
-                    side * (0.4 + 0.45 * progress),
+                    pitch + progress * (-std::f32::consts::FRAC_PI_2 - pitch),
+                    side * (0.4 + progress * (0.85_f32 - 0.4)),
                     0.,
                 );
             }
@@ -2255,10 +2260,10 @@ fn equipped_arm_rotations(
         }
     }
     if int_at(e, ids.spell).is_some_and(|spell| spell != 0) {
-        let wave = (age * 0.65).cos() * 14_f32.to_radians();
+        let wave = crate::player::math::cos(f64::from(age * 0.6662)) * 0.25;
         arms = [
-            Vec3::new(wave, 0., 135_f32.to_radians()),
-            Vec3::new(wave, 0., -135_f32.to_radians()),
+            Vec3::new(wave, 0., 2.356_194_5),
+            Vec3::new(wave, 0., -2.356_194_5),
         ];
     }
     arms

@@ -864,9 +864,15 @@ fn post_rc4_reauthored_rigs_keep_their_reference_silhouettes() {
                 && boar.contains_key("right_ear"),
             "{key}"
         );
-        // Vanilla paints the tusks on the 14x6x19 head cube; there is no separate
-        // tusk bone, so the head must carry the tusk texels itself. The baby rigs
-        // still carry their own tusk bones until they are re-authored.
+        // The adult rigs paint tusks on the head; the re-authored baby hoglin
+        // has horn cubes on the head instead of separate tusk bones.
+        if key == "minecraft:hoglin_baby#main" {
+            let head = boar["head"];
+            assert!(
+                head.1.x - head.0.x > 13. * px,
+                "{key}: submitted head geometry includes both horns"
+            );
+        }
         if !key.contains("_baby") {
             assert!(
                 !boar.contains_key("left_tusk") && !boar.contains_key("right_tusk"),
