@@ -1,11 +1,12 @@
 //! Resumable, hash-verified, parallel downloads.
 use crate::progress::{Cancelled, Reporter};
 use anyhow::{Context, Result, bail};
-use reqwest::{StatusCode, blocking::Client, header};
+use reqwest::{StatusCode, header};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
+    future::Future,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
@@ -14,6 +15,7 @@ use std::{
     },
     time::Duration,
 };
+use tokio::runtime::{Builder, Runtime};
 
 #[derive(Clone, Debug)]
 pub enum Check {
@@ -29,28 +31,48 @@ pub struct Job {
     pub size: u64,
 }
 
-/// A stalled request (headers that never arrive, a body that stops) must fail
-/// while the Cancel button can still act on it. Downloads keep their `.partial`
-/// bytes and resume, so a bounded attempt cannot lose progress.
+/// Bound an attempt even when the user has not cancelled. Downloads retain
+/// their `.partial` bytes so the next attempt resumes rather than starting over.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Failed attempts with no byte of progress before one file is declared dead.
 const IDLE_ATTEMPTS: usize = 3;
 /// Hard cap for a file that keeps progressing; each attempt adds its range.
 const MAX_ATTEMPTS: usize = 64;
 
+pub struct Client {
+    http: reqwest::Client,
+    runtime: Runtime,
+}
+
+impl Client {
+    fn run<T>(&self, rep: &Reporter, work: impl Future<Output = Result<T>>) -> Result<T> {
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                () = rep.cancelled() => Err(UserCancelled.into()),
+                result = work => result,
+            }
+        })
+    }
+}
+
 pub fn client() -> Result<Client> {
     client_with_timeout(REQUEST_TIMEOUT)
 }
 
 fn client_with_timeout(timeout: Duration) -> Result<Client> {
-    Client::builder()
+    let http = reqwest::Client::builder()
         .user_agent(concat!("krasnokamen-launcher/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
-        // blocking reqwest has no per-read timeout; bound each request instead
-        // (an interrupted attempt resumes from its `.partial` file).
         .timeout(timeout)
         .build()
-        .context("building HTTP client")
+        .context("building HTTP client")?;
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .context("starting launcher HTTP runtime")?;
+    Ok(Client { http, runtime })
 }
 
 pub fn hash_file(path: &Path, check: &Check) -> Result<String> {
@@ -103,17 +125,26 @@ pub fn is_valid(path: &Path, size: u64, check: &Check) -> bool {
         && hash_file(path, check).is_ok_and(|h| h.eq_ignore_ascii_case(expected(check)))
 }
 
-pub fn fetch_bytes(client: &Client, url: &str, check: Option<&Check>) -> Result<Vec<u8>> {
-    let response = client
-        .get(url)
-        .send()
-        .with_context(|| format!("GET {url}"))?
-        .error_for_status()
-        .with_context(|| format!("GET {url}"))?;
-    let bytes = response
-        .bytes()
-        .with_context(|| format!("reading {url}"))?
-        .to_vec();
+pub fn fetch_bytes(
+    client: &Client,
+    url: &str,
+    check: Option<&Check>,
+    rep: &Reporter,
+) -> Result<Vec<u8>> {
+    let bytes = client.run(rep, async {
+        let response = client
+            .http
+            .get(url)
+            .send()
+            .await
+            .with_context(|| format!("GET {url}"))?
+            .error_for_status()
+            .with_context(|| format!("GET {url}"))?;
+        response
+            .bytes()
+            .await
+            .with_context(|| format!("reading {url}"))
+    })?;
     if let Some(check) = check {
         let got = match check {
             Check::Sha1(_) => hex(&Sha1::digest(&bytes)),
@@ -126,7 +157,7 @@ pub fn fetch_bytes(client: &Client, url: &str, check: Option<&Check>) -> Result<
             );
         }
     }
-    Ok(bytes)
+    Ok(bytes.to_vec())
 }
 
 /// Marker error so callers can tell a user cancel from a network failure.
@@ -146,7 +177,12 @@ impl From<Cancelled> for UserCancelled {
 
 /// One attempt at one file. Bytes already counted into the reporter are tracked
 /// in `counted` so a failed attempt can roll its contribution back.
-fn attempt(client: &Client, job: &Job, rep: &Reporter, counted: &mut u64) -> Result<()> {
+async fn attempt(
+    client: &reqwest::Client,
+    job: &Job,
+    rep: &Reporter,
+    counted: &mut u64,
+) -> Result<()> {
     // A cancel that arrived while the last attempt was in flight must not start
     // another request.
     rep.check_cancel().map_err(|_| UserCancelled)?;
@@ -172,9 +208,10 @@ fn attempt(client: &Client, job: &Job, rep: &Reporter, counted: &mut u64) -> Res
         if have > 0 {
             request = request.header(header::RANGE, format!("bytes={have}-"));
         }
-        // `send` waits for the response headers: cancel while it is stalled is
-        // only felt here, so re-check before any bytes are consumed.
-        let mut response = request.send().with_context(|| format!("GET {}", job.url))?;
+        let mut response = request
+            .send()
+            .await
+            .with_context(|| format!("GET {}", job.url))?;
         rep.check_cancel().map_err(|_| UserCancelled)?;
         let status = response.status();
         if status == StatusCode::RANGE_NOT_SATISFIABLE {
@@ -191,18 +228,28 @@ fn attempt(client: &Client, job: &Job, rep: &Reporter, counted: &mut u64) -> Res
         };
         rep.add_done(have);
         *counted += have;
-        let mut buffer = vec![0u8; 128 * 1024];
+        #[cfg(test)]
+        let mut received_body = false;
         loop {
             rep.check_cancel().map_err(|_| UserCancelled)?;
-            let n = response
-                .read(&mut buffer)
-                .with_context(|| format!("reading {}", job.url))?;
-            if n == 0 {
-                break;
+            #[cfg(test)]
+            if received_body {
+                rep.pause_before_next_body_read();
             }
-            out.write_all(&buffer[..n])?;
-            rep.add_done(n as u64);
-            *counted += n as u64;
+            let Some(bytes) = response
+                .chunk()
+                .await
+                .with_context(|| format!("reading {}", job.url))?
+            else {
+                break;
+            };
+            #[cfg(test)]
+            {
+                received_body = true;
+            }
+            out.write_all(&bytes)?;
+            rep.add_done(bytes.len() as u64);
+            *counted += bytes.len() as u64;
         }
         out.flush()?;
     } else {
@@ -233,7 +280,7 @@ pub fn download(client: &Client, job: &Job, rep: &Reporter) -> Result<()> {
         rep.check_cancel().map_err(|_| UserCancelled)?;
         tries += 1;
         let mut counted = 0;
-        match attempt(client, job, rep, &mut counted) {
+        match client.run(rep, attempt(&client.http, job, rep, &mut counted)) {
             Ok(()) => return Ok(()),
             Err(error) => {
                 if error.downcast_ref::<UserCancelled>().is_some() {
@@ -246,9 +293,10 @@ pub fn download(client: &Client, job: &Job, rep: &Reporter) -> Result<()> {
                 if idle >= IDLE_ATTEMPTS || tries >= MAX_ATTEMPTS {
                     return Err(error);
                 }
-                rep.check_cancel().map_err(|_| UserCancelled)?;
-                std::thread::sleep(Duration::from_millis(600 * idle.max(1) as u64));
-                rep.check_cancel().map_err(|_| UserCancelled)?;
+                client.run(rep, async {
+                    tokio::time::sleep(Duration::from_millis(600 * idle.max(1) as u64)).await;
+                    Ok(())
+                })?;
             }
         }
     }
@@ -404,7 +452,7 @@ mod tests {
         let url = stall();
         let client = client_with_timeout(Duration::from_millis(200)).unwrap();
         let started = std::time::Instant::now();
-        let error = fetch_bytes(&client, &url, None).unwrap_err();
+        let error = fetch_bytes(&client, &url, None, &Reporter::new(None, false)).unwrap_err();
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "a stalled send must fail on the request timeout, took {:?}",
@@ -413,24 +461,104 @@ mod tests {
         assert!(format!("{error:#}").contains(&url), "{error:#}");
     }
 
-    /// Regression (HC-5): Cancel ends a stalled attempt instead of waiting for it.
-    #[test]
-    fn cancel_ends_a_stalled_download() {
-        let url = stall();
-        let dir = temp("cancel");
-        let client = client_with_timeout(Duration::from_millis(200)).unwrap();
+    fn cancel_during_response(headers_first: bool, metadata: bool) {
+        use std::sync::mpsc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            if headers_first {
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\np")
+                    .unwrap();
+                stream.flush().unwrap();
+            }
+            ready_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+        });
+        let dir = temp(if metadata {
+            "cancel-metadata"
+        } else if headers_first {
+            "cancel-body"
+        } else {
+            "cancel-headers"
+        });
+        let client = client_with_timeout(Duration::from_secs(10)).unwrap();
         let rep = Reporter::new(None, false);
+        let (body_entered_tx, body_entered_rx) = mpsc::channel();
+        let (body_release_tx, body_release_rx) = mpsc::channel();
+        if headers_first && !metadata {
+            rep.set_body_read_gate(body_entered_tx, body_release_rx);
+        }
         let job = job(url, dir.join("c.bin"), b"payload");
+        let (result_tx, result_rx) = mpsc::channel();
         let worker = std::thread::spawn({
             let rep = rep.clone();
-            move || download(&client, &job, &rep)
+            move || {
+                let result = if metadata {
+                    fetch_bytes(&client, &job.url, None, &rep).map(|_| ())
+                } else {
+                    download(&client, &job, &rep)
+                };
+                let _ = result_tx.send(result);
+            }
         });
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        if headers_first && !metadata {
+            body_entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+        }
         rep.cancel();
-        let error = worker.join().unwrap().unwrap_err();
+        if headers_first && !metadata {
+            body_release_tx.send(()).unwrap();
+        }
+        let result = result_rx.recv_timeout(Duration::from_secs(2));
+        release_tx.send(()).unwrap();
+        server.join().unwrap();
+        worker.join().unwrap();
+        let installed = dir.join("c.bin").exists();
+        let partial = fs::read(dir.join("c.bin.partial")).ok();
+        let _ = fs::remove_dir_all(dir);
+        let error = result
+            .expect("cancel must interrupt a stalled response")
+            .unwrap_err();
         assert!(
             error.downcast_ref::<UserCancelled>().is_some(),
-            "a cancelled stalled download must report the cancel, not a retry: {error:#}"
+            "a cancelled download must report cancellation: {error:#}"
         );
-        let _ = fs::remove_dir_all(dir);
+        assert!(!installed, "Cancel must not install an incomplete download");
+        if headers_first && !metadata {
+            assert_eq!(
+                partial.as_deref(),
+                Some(&b"p"[..]),
+                "received bytes must remain resumable"
+            );
+        }
+    }
+
+    #[test]
+    fn cancel_ends_a_stalled_download() {
+        cancel_during_response(false, false);
+    }
+
+    #[test]
+    fn cancel_interrupts_stalled_body() {
+        cancel_during_response(true, false);
+    }
+
+    #[test]
+    fn cancel_interrupts_stalled_metadata() {
+        cancel_during_response(false, true);
     }
 }

@@ -6,10 +6,11 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Instant,
 };
+use tokio::sync::watch;
 
 const MAX_LOG_LINES: usize = 4000;
 
@@ -17,7 +18,7 @@ const MAX_LOG_LINES: usize = 4000;
 pub struct Reporter(Arc<Inner>);
 
 struct Inner {
-    cancel: AtomicBool,
+    cancel: watch::Sender<bool>,
     done: AtomicU64,
     total: AtomicU64,
     stage: Mutex<Stage>,
@@ -25,6 +26,8 @@ struct Inner {
     file: Mutex<Option<File>>,
     echo: bool,
     speed: Mutex<Speed>,
+    #[cfg(test)]
+    body_read_gate: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
 #[derive(Clone, Default)]
@@ -64,7 +67,7 @@ impl Reporter {
                 .ok()
         });
         Self(Arc::new(Inner {
-            cancel: AtomicBool::new(false),
+            cancel: watch::Sender::new(false),
             done: AtomicU64::new(0),
             total: AtomicU64::new(0),
             stage: Mutex::new(Stage::default()),
@@ -76,6 +79,8 @@ impl Reporter {
                 bytes: 0,
                 bps: 0.0,
             }),
+            #[cfg(test)]
+            body_read_gate: Mutex::new(None),
         }))
     }
 
@@ -128,6 +133,23 @@ impl Reporter {
         self.0.done.fetch_add(bytes, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_body_read_gate(
+        &self,
+        entered: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    ) {
+        *self.0.body_read_gate.lock().unwrap() = Some((entered, release));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pause_before_next_body_read(&self) {
+        if let Some((entered, release)) = self.0.body_read_gate.lock().unwrap().take() {
+            entered.send(()).unwrap();
+            release.recv().unwrap();
+        }
+    }
+
     pub fn sub_done(&self, bytes: u64) {
         let _ = self
             .0
@@ -138,19 +160,28 @@ impl Reporter {
     }
 
     pub fn cancel(&self) {
-        self.0.cancel.store(true, Ordering::Relaxed);
+        self.0.cancel.send_replace(true);
     }
 
     pub fn reset_cancel(&self) {
-        self.0.cancel.store(false, Ordering::Relaxed);
+        self.0.cancel.send_replace(false);
     }
 
     pub fn check_cancel(&self) -> Result<(), Cancelled> {
-        if self.0.cancel.load(Ordering::Relaxed) {
+        if *self.0.cancel.borrow() {
             Err(Cancelled)
         } else {
             Ok(())
         }
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        self.0
+            .cancel
+            .subscribe()
+            .wait_for(|cancelled| *cancelled)
+            .await
+            .expect("reporter owns the cancel sender");
     }
 
     pub fn snapshot(&self) -> Snapshot {

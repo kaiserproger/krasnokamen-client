@@ -1925,6 +1925,7 @@ dependencies = [
  "sha1",
  "sha2",
  "tar",
+ "tokio",
  "wgpu",
  "zip",
  "zstd",

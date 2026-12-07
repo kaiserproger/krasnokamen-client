@@ -3,13 +3,12 @@
 //! not touch the network.
 use crate::{
     mojang,
-    net::{self, Check, Job},
+    net::{self, Check, Client, Job},
     paths::{self, GAME_VERSION, Layout},
     pins,
     progress::{Cancelled, Reporter},
 };
 use anyhow::{Context, Result, anyhow, bail};
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -102,8 +101,8 @@ struct Bundle {
     size: u64,
 }
 
-fn fetch_bundle(client: &Client, manifest_url: &str, pin: &Pin) -> Result<Bundle> {
-    let bytes = net::fetch_bytes(client, manifest_url, None).with_context(|| {
+fn fetch_bundle(client: &Client, manifest_url: &str, pin: &Pin, rep: &Reporter) -> Result<Bundle> {
+    let bytes = net::fetch_bytes(client, manifest_url, None, rep).with_context(|| {
         format!("cannot reach the Krasnokamen content manifest at {manifest_url}")
     })?;
     parse_bundle(&bytes, pin)
@@ -166,7 +165,7 @@ fn download_and_unpack(
     pin: &Pin,
     rep: &Reporter,
 ) -> Result<PathBuf> {
-    let bundle = fetch_bundle(client, manifest_url, pin)?;
+    let bundle = fetch_bundle(client, manifest_url, pin, rep)?;
     let archive = layout.cache_dir().join(format!("{}.tar.zst", pin.name));
     rep.set_total(bundle.size);
     net::download(

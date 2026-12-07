@@ -1,11 +1,10 @@
 //! Official Mojang endpoints: version manifest, version json, asset index.
 use crate::{
-    net::{self, Check, Job},
+    net::{self, Check, Client, Job, UserCancelled},
     paths::{GAME_VERSION, Layout},
     progress::Reporter,
 };
 use anyhow::{Context, Result, anyhow};
-use reqwest::blocking::Client;
 use serde_json::Value;
 use std::fs;
 
@@ -67,7 +66,7 @@ fn parse_release(text: &[u8]) -> Result<Release> {
 pub fn resolve(client: &Client, layout: &Layout, rep: &Reporter) -> Result<Release> {
     let cached = fs::read(layout.version_json()).ok();
     let online = || -> Result<Vec<u8>> {
-        let manifest = net::fetch_bytes(client, VERSION_MANIFEST, None)?;
+        let manifest = net::fetch_bytes(client, VERSION_MANIFEST, None, rep)?;
         let manifest: Value =
             serde_json::from_slice(&manifest).context("parsing version manifest")?;
         let entry = manifest["versions"]
@@ -76,7 +75,7 @@ pub fn resolve(client: &Client, layout: &Layout, rep: &Reporter) -> Result<Relea
             .ok_or_else(|| anyhow!("Mojang manifest does not list {GAME_VERSION}"))?;
         let url = entry["url"].as_str().context("manifest entry url")?;
         let sha1 = entry["sha1"].as_str().context("manifest entry sha1")?;
-        net::fetch_bytes(client, url, Some(&Check::Sha1(sha1.to_owned())))
+        net::fetch_bytes(client, url, Some(&Check::Sha1(sha1.to_owned())), rep)
     };
     let bytes = match online() {
         Ok(bytes) => {
@@ -84,6 +83,7 @@ pub fn resolve(client: &Client, layout: &Layout, rep: &Reporter) -> Result<Relea
             fs::write(layout.version_json(), &bytes)?;
             bytes
         }
+        Err(error) if error.is::<UserCancelled>() => return Err(error),
         Err(error) => match cached {
             Some(bytes) => {
                 rep.log(format!(
