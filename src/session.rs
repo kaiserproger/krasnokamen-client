@@ -100,6 +100,12 @@ pub(crate) struct ScreenAudioOwner {
     pub unavailable: bool,
 }
 
+struct ReceivedCrack {
+    position: [i32; 3],
+    stage: u8,
+    updated_at: i64,
+}
+
 pub struct Session {
     instance_id: String,
     presentation: bool,
@@ -194,11 +200,9 @@ pub struct Session {
     predicted_blocks: BTreeMap<[i32; 3], PredictedBlock>,
     received_chunks: BTreeMap<[i32; 2], u64>,
     received_blocks: BTreeMap<[i32; 3], u64>,
-    /// Server ClientboundBlockDestruction (Play id 5) keyed by breaker entity
-    /// id. Stage 0..=9 renders cracks; stage >= 10 removes the entry (vanilla
-    /// drops progress on negative or >= 10 / missing entries). Evict-oldest
-    /// bound at 4096 entries.
-    destruction: BTreeMap<i32, ([i32; 3], u8)>,
+    /// Remote crack progress keyed by breaker entity ID. Each refresh also
+    /// records the world clock so a missed clear cannot leave a permanent mark.
+    destruction: BTreeMap<i32, ReceivedCrack>,
     block_effects: block_effects::BlockEffects,
     clouds: clouds::Clouds,
     torch_particles: torch_particles::TorchParticles,
@@ -1264,8 +1268,9 @@ impl Session {
             let mut start = Instant::now();
             if world_advances {
                 self.environment.tick(self.world_tick);
-                self.player
-                    .update_world_time(self.environment.game_time(), self.world_tick);
+                let game_time = self.environment.game_time();
+                self.expire_destruction(game_time);
+                self.player.update_world_time(game_time, self.world_tick);
                 self.environment.publish_world(&mut self.world)?;
             }
             self.tick_detail_ms[1] += start.elapsed().as_secs_f64() * 1000.;

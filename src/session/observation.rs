@@ -1732,11 +1732,11 @@ impl Session {
     /// from `self.content` per lookup and never aliased against `&mut self`.
     pub(super) fn append_destruction_overlays(&mut self) -> Result<()> {
         let mut stages: BTreeMap<[i32; 3], u8> = BTreeMap::new();
-        for (position, stage) in self.destruction.values() {
+        for crack in self.destruction.values() {
             stages
-                .entry(*position)
-                .and_modify(|kept| *kept = (*kept).max(*stage))
-                .or_insert(*stage);
+                .entry(crack.position)
+                .and_modify(|kept| *kept = (*kept).max(crack.stage))
+                .or_insert(crack.stage);
         }
         if let Some((position, stage)) = self.player.breaking_crack()
             && (0..=9).contains(&stage)
@@ -1845,7 +1845,7 @@ impl Session {
         if !gone.is_empty() {
             let gone_set: std::collections::BTreeSet<[i32; 3]> = gone.into_iter().collect();
             self.destruction
-                .retain(|_, (pos, _)| !gone_set.contains(pos));
+                .retain(|_, crack| !gone_set.contains(&crack.position));
             self.changed_state();
         }
         Ok(())
@@ -2632,6 +2632,82 @@ mod destruction_tests {
     }
 
     #[test]
+    fn remote_crack_expires_on_world_clock_after_last_progress_packet() {
+        use crate::protocol::{Writer, network::Phase, packet_ids::play::clientbound as cb};
+
+        let position = [0, 3, 0];
+        let mut session = session_with_cube(position, true);
+        session
+            .environment
+            .activate_dimension(
+                "minecraft:overworld",
+                &json!({"min_y":0,"height":16,"has_skylight":false,"has_ceiling":true,"skybox":"none"}),
+                0,
+            )
+            .unwrap();
+        session.phase = "play".into();
+        // Drive recorded packets through the normal tick without sending to a server.
+        session.replaying = true;
+        session.player.pose_known = true;
+        session.player.position = [3.5, 5., 4.5];
+        with_stage_texture(&mut session, 2);
+        let mut progress = Writer::default();
+        progress.var(9);
+        progress.i64(crate::protocol::pack_pos(position));
+        progress.byte(2);
+        let time = |session: &mut Session, tick| {
+            let mut packet = Writer::default();
+            packet.i64(tick);
+            packet.var(0);
+            session.apply(Phase::Play, cb::SET_TIME, &packet.0).unwrap();
+        };
+        let freeze = |session: &mut Session, frozen| {
+            let mut packet = Writer::default();
+            packet.f32(20.);
+            packet.byte(u8::from(frozen));
+            session
+                .apply(Phase::Play, cb::TICKING_STATE, &packet.0)
+                .unwrap();
+        };
+        let renders = |session: &mut Session| {
+            session.scene.dynamic = Default::default();
+            overlay(session).unwrap();
+            !crumbling_vertices(session).is_empty()
+        };
+
+        session
+            .apply(Phase::Play, cb::BLOCK_DESTRUCTION, &progress.0)
+            .unwrap();
+        time(&mut session, 399);
+        session.tick_after_events(true);
+        assert!(
+            renders(&mut session),
+            "the stock age-400 boundary remains visible"
+        );
+        session
+            .apply(Phase::Play, cb::BLOCK_DESTRUCTION, &progress.0)
+            .unwrap();
+        time(&mut session, 799);
+        session.tick_after_events(true);
+        assert!(renders(&mut session), "the same stage refreshes the age");
+        time(&mut session, 819);
+        freeze(&mut session, true);
+        session.tick_after_events(true);
+        assert!(
+            renders(&mut session),
+            "a frozen client game clock does not expire progress"
+        );
+        freeze(&mut session, false);
+        session.tick_after_events(true);
+        assert_eq!(session.environment.game_time(), 820);
+        assert_eq!(session.world.block(position), Some(1));
+        assert!(
+            !renders(&mut session),
+            "an intact block must not keep a stale crack"
+        );
+    }
+
+    #[test]
     fn stage_formula_progress_maps_to_crack_stage() {
         // breaking_observation stage formula: (progress * 10) as i32 - 1.
         assert_eq!((0.35f32 * 10.) as i32 - 1, 2);
@@ -2643,7 +2719,7 @@ mod destruction_tests {
         let position = [0, 3, 0];
         let mut session = session_with_cube(position, true);
         with_stage_texture(&mut session, 2);
-        session.destruction.insert(9, (position, 2));
+        session.receive_destruction(9, position, 2);
         overlay(&mut session).unwrap();
         let family = crate::api::EntityMaterial::Crumbling as usize;
         // test_cube state 1 bakes 6 face quads.
@@ -2663,7 +2739,7 @@ mod destruction_tests {
     fn missing_texture_skips_without_error() {
         let position = [0, 3, 0];
         let mut session = session_with_cube(position, true);
-        session.destruction.insert(9, (position, 4));
+        session.receive_destruction(9, position, 4);
         overlay(&mut session).unwrap();
         let family = crate::api::EntityMaterial::Crumbling as usize;
         assert!(session.scene.dynamic.indices[family].is_empty());
@@ -2674,7 +2750,7 @@ mod destruction_tests {
         let position = [0, 3, 0];
         let mut session = session_with_cube(position, true);
         with_stage_texture(&mut session, 1);
-        session.destruction.insert(9, (position, 1));
+        session.receive_destruction(9, position, 1);
         session
             .world
             .set(position, 0, |state| Ok(state == 0))
@@ -2700,8 +2776,8 @@ mod destruction_tests {
                 },
             );
         }
-        session.destruction.insert(9, (position, 2));
-        session.destruction.insert(11, (position, 7));
+        session.receive_destruction(9, position, 2);
+        session.receive_destruction(11, position, 7);
         overlay(&mut session).unwrap();
         let vertices = crumbling_vertices(&session);
         assert_eq!(vertices.len(), 6 * 4, "one merged overlay: {vertices:?}");
@@ -2725,7 +2801,7 @@ mod destruction_tests {
         let position = [0, 3, 0];
         let mut session = session_with_cube(position, true);
         with_stage_texture(&mut session, 1);
-        session.destruction.insert(9, (position, 1));
+        session.receive_destruction(9, position, 1);
         overlay(&mut session).unwrap();
         let vertices = crumbling_vertices(&session);
         assert_eq!(vertices.len(), 6 * 4);
@@ -2744,7 +2820,7 @@ mod destruction_tests {
         let position = [0, 3, 0];
         let mut session = session_with_cube(position, false);
         with_stage_texture(&mut session, 3);
-        session.destruction.insert(9, (position, 3));
+        session.receive_destruction(9, position, 3);
         // Dark interior cell (sky 0 / block 0) with only the +Y neighbor lit
         // (sky 15 / block 15): top-face cracks render lit, the dark -Y face
         // keeps the interior floor. block_index([0,4,0]) = 1024 -> byte 512.

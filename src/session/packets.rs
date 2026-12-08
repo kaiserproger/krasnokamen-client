@@ -791,7 +791,7 @@ impl Session {
                 self.predicted_blocks
                     .retain(|p, _| chunk_key(*p) != position);
                 self.destruction
-                    .retain(|_, (pos, _)| chunk_key(*pos) != position);
+                    .retain(|_, crack| chunk_key(crack.position) != position);
                 self.received_chunks.insert(position, self.packet_sequence);
                 if let Some(terrain) = &mut self.terrain {
                     terrain.invalidate_chunk(&self.world, position)?;
@@ -815,7 +815,7 @@ impl Session {
                 self.predicted_blocks
                     .retain(|p, _| chunk_key(*p) != position);
                 self.destruction
-                    .retain(|_, (pos, _)| chunk_key(*pos) != position);
+                    .retain(|_, crack| chunk_key(crack.position) != position);
                 self.received_blocks
                     .retain(|p, _| chunk_key(*p) != position);
                 self.received_chunks.remove(&position);
@@ -1195,11 +1195,9 @@ impl Session {
                 .ok_or_else(|| format!("unknown sound registry ID {id}"))
         }
     }
-    /// ClientboundBlockDestruction store. Stage 0..=9 inserts/updates
-    /// (replacing on position change); stage >= 10 removes (vanilla also
-    /// drops on negative stages, which the u8 wire form cannot express).
-    /// Bound: 4096 entries, evict-oldest via BTreeMap pop_first.
-    fn receive_destruction(&mut self, breaker: i32, position: [i32; 3], stage: u8) {
+    /// Stages 0..=9 refresh progress; stage >= 10 removes it (including 255,
+    /// the unsigned encoding of the usual -1 clear).
+    pub(super) fn receive_destruction(&mut self, breaker: i32, position: [i32; 3], stage: u8) {
         if stage >= 10 {
             self.destruction.remove(&breaker);
             return;
@@ -1207,8 +1205,24 @@ impl Session {
         if !self.destruction.contains_key(&breaker) && self.destruction.len() >= 4096 {
             self.destruction.pop_first();
         }
-        self.destruction.insert(breaker, (position, stage));
+        self.destruction.insert(
+            breaker,
+            ReceivedCrack {
+                position,
+                stage,
+                updated_at: self.environment.game_time(),
+            },
+        );
         self.changed_state();
+    }
+
+    pub(super) fn expire_destruction(&mut self, game_time: i64) {
+        // Vanilla 26.3 ClientLevel removes stale progress every 20 world
+        // ticks, keeping an entry through age 400 since its last packet.
+        if !self.destruction.is_empty() && game_time % 20 == 0 {
+            self.destruction
+                .retain(|_, crack| game_time.saturating_sub(crack.updated_at) <= 400);
+        }
     }
     fn receive_block(&mut self, position: [i32; 3], state: u32) -> Result<()> {
         let content = self.content.as_ref().ok_or("content unavailable")?;
@@ -1249,7 +1263,8 @@ impl Session {
             .ensure_block_entity(position, state, content, self.world_tick)?;
         self.received_blocks.insert(position, self.packet_sequence);
         // Stale crack entries die with the block they referenced.
-        self.destruction.retain(|_, (pos, _)| *pos != position);
+        self.destruction
+            .retain(|_, crack| crack.position != position);
         self.player.block_changed(position, state);
         self.entities.block_changed(position, state);
         if let Some(terrain) = &mut self.terrain {
@@ -2494,7 +2509,13 @@ mod tests {
         let body = destruction_bytes(7, position, 3);
         let before = session.revision;
         session.apply(Phase::Play, 5, &body).unwrap();
-        assert_eq!(session.destruction.get(&7), Some(&(position, 3)));
+        assert_eq!(
+            session
+                .destruction
+                .get(&7)
+                .map(|crack| (crack.position, crack.stage)),
+            Some((position, 3))
+        );
         assert_eq!(session.ignored_presentation.get(&5), None);
         assert!(session.revision > before);
         // Same breaker, new position: replace.
@@ -2503,7 +2524,13 @@ mod tests {
         session
             .apply(Phase::Play, 5, &destruction_bytes(7, other, 5))
             .unwrap();
-        assert_eq!(session.destruction.get(&7), Some(&(other, 5)));
+        assert_eq!(
+            session
+                .destruction
+                .get(&7)
+                .map(|crack| (crack.position, crack.stage)),
+            Some((other, 5))
+        );
         // Stage >= 10 removes (vanilla destroys progress at >= 10).
         session
             .apply(Phase::Play, 5, &destruction_bytes(7, other, 10))
