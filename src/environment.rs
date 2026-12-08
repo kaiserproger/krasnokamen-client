@@ -774,15 +774,19 @@ impl Environment {
             view_distance,
             facts,
         );
+        // Sample the frame clock even when another medium or effect owns fog.
+        // Those frames must not become one rain-fog step on returning to air.
+        let time = self.client_tick as f64 + self.partial as f64;
+        let delta = self
+            .last_fog_time
+            .replace(time)
+            .map_or(0., |old| (time - old).max(0.)) as f32;
         if facts.medium == CameraMedium::Atmospheric
             && facts.blindness_duration.is_none()
             && !facts.darkness_present
         {
             let p = camera.map(|v| v.floor() as i32);
             let target = self.rain_fog_target(world, p, weather, rain)?;
-            let time = self.client_tick as f64 + self.partial as f64;
-            let delta = self.last_fog_time.map_or(0., |old| (time - old).max(0.)) as f32;
-            self.last_fog_time = Some(time);
             self.rain_fog += (target - self.rain_fog) * delta * 0.2;
             result.fog_start -= 160. * self.rain_fog;
             result.fog_end = result
@@ -1366,6 +1370,59 @@ mod unloaded_biome_tests {
         assert_eq!(
             e.rain_fog_target(&world, [518, 130, 64], true, 1.).unwrap(),
             0.
+        );
+    }
+
+    #[test]
+    fn surfacing_in_rain_does_not_accumulate_underwater_fog_time() {
+        let surface_fog = |submerged_ticks| {
+            let mut e = environment();
+            e.activate_dimension(
+                "minecraft:overworld",
+                &json!({"min_y":0,"height":16,"has_skylight":true,"has_ceiling":false,"skybox":"none"}),
+                0,
+            )
+            .unwrap();
+            let content = Content::test_cube();
+            let mut world = World::new(0, 16);
+            let mut lit = chunk();
+            lit.sky.insert(1, Arc::new(vec![0xff; 2048]));
+            world.insert([0, 0], lit).unwrap();
+            e.publish_world(&mut world).unwrap();
+            let air = PlayerEnvironmentFacts::default();
+            let water = PlayerEnvironmentFacts {
+                medium: CameraMedium::Water,
+                ..Default::default()
+            };
+            let air_camera = [8.5, 10.5, 8.5];
+            e.evaluate(&world, &content, air_camera, 0., 0., 8, &air)
+                .unwrap();
+            e.apply(
+                cb::GAME_EVENT,
+                &mut Reader::new(&[7, 0x3f, 0x80, 0, 0]),
+                &content,
+                1,
+            )
+            .unwrap();
+            for tick in 1..=submerged_ticks {
+                e.tick(tick);
+                e.evaluate(&world, &content, [8.5, 8.5, 8.5], 0., 0., 8, &water)
+                    .unwrap();
+            }
+            e.tick(submerged_ticks + 1);
+            e.evaluate(&world, &content, air_camera, 0., 0., 8, &air)
+                .unwrap()
+                .fog_start
+        };
+        let short_dive = surface_fog(1);
+        let long_dive = surface_fog(120);
+        assert!(
+            short_dive < 0.,
+            "rain should reduce fog start: {short_dive}"
+        );
+        assert!(
+            (long_dive - short_dive).abs() < 0.001,
+            "first rainy air frame should not depend on dive duration: {short_dive}, {long_dive}"
         );
     }
 
