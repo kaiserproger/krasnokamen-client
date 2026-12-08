@@ -1,0 +1,36 @@
+struct Camera {
+    view_projection: mat4x4<f32>,
+    inverse_view_projection: mat4x4<f32>,
+    fog: vec4<f32>,
+    sky: vec4<f32>,
+    viewport: vec4<f32>,
+    celestial: vec4<f32>,
+    sun_uv: vec4<f32>,
+    moon_uv: vec4<f32>,
+    end_uv: vec4<f32>,
+    layers: vec4<f32>,
+    sunrise: vec4<f32>,
+    star: vec4<f32>,
+    end_flash: vec4<f32>,
+    end_flash_uv: vec4<f32>,
+    color_space: vec4<f32>,
+    light_direction_0: vec4<f32>,
+    light_direction_1: vec4<f32>,
+    portal_uv_0: vec4<f32>,
+    portal_uv_1: vec4<f32>,
+    material_globals: vec4<f32>,
+    projection_fog: vec4<f32>,
+    shadow_projection: mat4x4<f32>,
+    fancy: vec4<f32>,
+    sun_direction: vec4<f32>,
+    world_origin: vec4<f32>,
+    shadow_cascades: array<mat4x4<f32>, 3>,
+    cascade_info: vec4<f32>,
+    moon_direction: vec4<f32>,
+    atmosphere: vec4<f32>,
+};
+
+fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
+    return select(pow((max(color, vec3<f32>(0.0)) + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)),
+        color / 12.92, color <= vec3<f32>(0.04045));
+}

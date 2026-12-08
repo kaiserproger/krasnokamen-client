@@ -368,6 +368,193 @@ fn far_terrain_takes_the_loaded_terrain_fog() {
     }
 }
 
+#[test]
+fn clear_far_terrain_reaches_beyond_the_near_edge_and_hands_off_to_loaded_mesh() {
+    let mut renderer = offscreen("landscape-horizon");
+    let mut scene = Scene {
+        // Centre ray hits the red ground in chunk (0, 0), beyond the 64-block
+        // near fog. Nothing in this view reaches the environmental fog end.
+        camera_position: [8., 81., -100.],
+        pitch: 37.,
+        environment: crate::api::WorldEnvironment {
+            fog_start: 0.,
+            fog_end: 1024.,
+            render_fog_start: 57.6,
+            render_fog_end: 64.,
+            clear_landscape: true,
+            ..overworld(0., 180.)
+        },
+        ..transparent_atlas()
+    };
+    renderer.set_graphics_preset(GraphicsPreset::Medium);
+    let sky = pixels(&mut renderer, &scene);
+    far_ground(&mut scene);
+    scene.far.distance = 384.;
+    let red = |frame: &[u8]| i32::from(frame[CENTER]) - i32::from(frame[CENTER + 1]);
+    renderer.set_graphics_preset(GraphicsPreset::High);
+    let high = pixels(&mut renderer, &scene);
+    assert!(
+        red(&high) > red(&sky) + 40,
+        "High lost its red ground: {:?}",
+        rgb(&high, CENTER)
+    );
+    renderer.set_graphics_preset(GraphicsPreset::Medium);
+    let far = pixels(&mut renderer, &scene);
+    assert!(
+        red(&far) > red(&sky) + 40,
+        "horizon lost its red ground: {:?} vs {:?}",
+        rgb(&far, CENTER),
+        rgb(&sky, CENTER)
+    );
+
+    // One offered radius can end before the sampled tile (coarse tiles can
+    // straddle it). Neither the rasterizer nor culling may reveal that tile.
+    scene.far.distance = 96.;
+    let capped = pixels(&mut renderer, &scene);
+    assert!(
+        mean_abs_diff(&sky, &capped) < 2.,
+        "terrain leaked past the offered radius"
+    );
+    // The tile still intersects this radius, but the centre ray hits its
+    // ground beyond it. The fragment must fade even though its tile draws.
+    scene.far.distance = 102.;
+    let straddling = pixels(&mut renderer, &scene);
+    assert!(
+        rgb(&sky, CENTER)
+            .into_iter()
+            .zip(rgb(&straddling, CENTER))
+            .all(|(a, b)| (a - b).abs() <= 2.),
+        "terrain leaked across the radius from a straddling tile: {:?}",
+        rgb(&straddling, CENTER)
+    );
+    scene.far.distance = 384.;
+
+    let mut ground = crate::api::MeshGeometry::default();
+    quad(
+        &mut ground,
+        0,
+        [[0., 1., 0.], [0., 1., 16.], [16., 1., 16.], [16., 1., 0.]],
+        [200. / 255., 40. / 255., 30. / 255.],
+        [0., 1., 0.],
+        1.,
+    );
+    chunk(
+        &mut scene,
+        [0; 3],
+        [0.; 3],
+        [0., 1., 0.],
+        [16., 1., 16.],
+        ground,
+    );
+    scene.far.covered_columns.push([0, 0]);
+    let loaded = pixels(&mut renderer, &scene);
+    assert!(
+        red(&loaded) > red(&sky) + 40,
+        "loaded geometry left a sky hole at the handoff: {:?}",
+        rgb(&loaded, CENTER)
+    );
+    assert!(
+        rgb(&far, CENTER)
+            .into_iter()
+            .zip(rgb(&loaded, CENTER))
+            .all(|(a, b)| (a - b).abs() <= 24.),
+        "near and far ground at the same point should have comparable haze: {:?} vs {:?}",
+        rgb(&far, CENTER),
+        rgb(&loaded, CENTER)
+    );
+
+    renderer.set_graphics_preset(GraphicsPreset::Low);
+    let low = pixels(&mut renderer, &scene);
+    scene.environment.clear_landscape = false;
+    assert_eq!(
+        low,
+        pixels(&mut renderer, &scene),
+        "Low must keep its prior fog"
+    );
+    renderer.set_graphics_preset(GraphicsPreset::Medium);
+    let restricted = pixels(&mut renderer, &scene);
+    assert!(
+        mean_abs_diff(&sky, &restricted) < 2.,
+        "special fog must not expose the horizon"
+    );
+
+    // Even in clear air the server/biome's environmental fog can still put
+    // the entire distant tile behind a shorter spherical limit.
+    scene.environment.clear_landscape = true;
+    scene.environment.fog_end = 64.;
+    let biome_fog = pixels(&mut renderer, &scene);
+    assert!(
+        mean_abs_diff(&sky, &biome_fog) < 2.,
+        "short biome fog must still hide the horizon"
+    );
+}
+
+#[test]
+fn farther_tiles_do_not_tint_the_nearest_fogged_surface() {
+    let mut renderer = offscreen("landscape-overlap");
+    renderer.set_graphics_preset(GraphicsPreset::Medium);
+    let tile = |z, color| {
+        let mut data = [0u32; crate::far::WORDS];
+        for sample in data.chunks_exact_mut(2) {
+            sample[0] = crate::far::pack(63, crate::far::Source::Received);
+            sample[1] = u32::from_le_bytes(color);
+        }
+        crate::api::FarTileDraw {
+            level: 2,
+            x: 0,
+            z,
+            revision: 1,
+            data: Arc::new(data),
+        }
+    };
+    let mut scene = Scene {
+        environment: crate::api::WorldEnvironment {
+            fog_start: 0.,
+            fog_end: 1024.,
+            render_fog_start: 57.6,
+            render_fog_end: 64.,
+            clear_landscape: true,
+            ..overworld(0., 180.)
+        },
+        far: crate::api::FarScene {
+            distance: 384.,
+            revision: 1,
+            tiles: Vec::from([tile(0, [240, 20, 20, 255]), tile(1, [20, 240, 20, 255])]),
+            ..Default::default()
+        },
+        ..transparent_atlas()
+    };
+    // From either camera the center ray crosses both tile skirts, but their
+    // depth order reverses. This catches farther-first compositing regardless
+    // of the slot map's unchanged iteration order across the two draws.
+    let poses = [(-100., 0.), (228., 180.)];
+    let mut from = |scene: &mut Scene, i: usize| {
+        let (z, yaw) = poses[i];
+        scene.camera_position = [32., 52., z];
+        scene.yaw = yaw;
+        pixels(&mut renderer, scene)
+    };
+    let both = [from(&mut scene, 0), from(&mut scene, 1)];
+    let north = scene.far.tiles.pop().unwrap();
+    scene.far.revision += 1;
+    let red = from(&mut scene, 0);
+    scene.far.tiles[0] = north;
+    scene.far.revision += 1;
+    let green = from(&mut scene, 1);
+    assert!(
+        i32::from(red[CENTER]) - i32::from(red[CENTER + 1]) > 40
+            && i32::from(green[CENTER + 1]) - i32::from(green[CENTER]) > 40,
+        "both foreground cliffs must be visible"
+    );
+    for (both, alone) in both.iter().zip([red, green]) {
+        assert_eq!(
+            rgb(both, CENTER),
+            rgb(&alone, CENTER),
+            "the hidden tile tinted the nearer cliff"
+        );
+    }
+}
+
 /// Left-half depth occluder + sky elsewhere, run through the real post chain.
 fn god_ray_frame(renderer: &Renderer, ray_color: [f32; 3]) -> Vec<u8> {
     let device = &renderer.device;

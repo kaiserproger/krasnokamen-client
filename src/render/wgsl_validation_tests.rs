@@ -6,10 +6,9 @@ use std::path::Path;
 /// (label, runtime source, override constants a pipeline sets).
 fn shaders() -> Vec<(&'static str, String, Vec<(&'static str, f64)>)> {
     vec![
-        // `shader.wgsl` + `atmosphere.wgsl` + crowd vertex stages; specializations keep
-        // their defaults.
+        // Main world shaders share the camera and atmosphere with far terrain.
         (
-            "shader.wgsl+atmosphere.wgsl+entity_instancing_types.wgsl+entity_instancing.wgsl",
+            "world_camera.wgsl+shader.wgsl+atmosphere.wgsl+entity_instancing_types.wgsl+entity_instancing.wgsl",
             super::graphics::main_shader_source(),
             vec![],
         ),
@@ -19,8 +18,8 @@ fn shaders() -> Vec<(&'static str, String, Vec<(&'static str, f64)>)> {
             vec![],
         ),
         (
-            "far.wgsl",
-            include_str!("far.wgsl").into(),
+            "world_camera.wgsl+far.wgsl+atmosphere.wgsl",
+            super::graphics::FAR_SHADER.into(),
             vec![("MAX_FACES", super::far::MAX_FACES as f64)],
         ),
         // A typical program's register count; the source differs only in that literal.

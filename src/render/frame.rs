@@ -11,9 +11,15 @@ const VEGETATION_RANGE: f32 = 128.;
 /// Blocks past a fog end a section's nearest point must lie before it is
 /// skipped as fully fogged (covers shader wave displacement and rounding).
 const FOG_MARGIN: f32 = 1.;
+// Below this count, staging indirect arguments costs more than direct submission.
+const TRANSLUCENT_BATCH_MIN: usize = 16;
 
 impl Renderer {
-    fn prepare_visibility(&mut self, scene: &Scene, view_projection: Mat4) -> Result<(), String> {
+    fn prepare_visibility(
+        &mut self,
+        scene: &Scene,
+        view_projection: Mat4,
+    ) -> Result<[f32; 2], String> {
         let start = Instant::now();
         self.visible.clear();
         for runs in &mut self.terrain_runs {
@@ -24,6 +30,8 @@ impl Renderer {
             for candidates in &mut mdi.candidates {
                 candidates.clear();
             }
+            mdi.translucent.clear();
+            mdi.translucent_indices = 0;
         }
         self.instance_data.push([0., 0., 0., 1.]);
         let presentation_origin = relative(scene.origin, scene.camera_position);
@@ -81,13 +89,17 @@ impl Renderer {
         // (full strength, ramp present). Only the Fancy overworld shades far
         // terrain with the sky ray; elsewhere fog colour differs from the sky.
         let env = &scene.environment;
-        let fully_fogged = !self.reference_mode
-            && self.graphics.features().hdr
-            && env.sky_kind == SkyKind::Overworld
-            && env.fog_alpha >= 1.;
+        let fancy = self.graphics.features().hdr && env.sky_kind == SkyKind::Overworld;
+        // Until the first far tile is available, keep the ordinary view edge.
+        let far_distance = if scene.far.tiles.is_empty() {
+            0.
+        } else {
+            scene.far.distance
+        };
+        let fog_edge = env.terrain_fog_edge(far_distance, fancy);
+        let fully_fogged = !self.reference_mode && fancy && env.fog_alpha >= 1.;
         let fog_sphere = (env.fog_start < env.fog_end).then_some(env.fog_end + FOG_MARGIN);
-        let fog_cylinder =
-            (env.render_fog_start < env.render_fog_end).then_some(env.render_fog_end + FOG_MARGIN);
+        let fog_cylinder = (fog_edge[0] < fog_edge[1]).then_some(fog_edge[1] + FOG_MARGIN);
         self.fading_columns.clear();
         for (&key, chunk) in &mut self.chunks {
             if chunk.fade_duration_ms.is_none() {
@@ -279,6 +291,26 @@ impl Renderer {
             }
             range.end = cursor;
         }
+        let terrain = self.transparent_ranges[EntityMaterial::COUNT].clone();
+        if terrain.len() >= TRANSLUCENT_BATCH_MIN
+            && !self.reference_mode
+            && let Some(mdi) = &mut self.mdi
+        {
+            for draw in &self.transparent[terrain] {
+                let Source::Chunk(key) = draw.source else {
+                    unreachable!()
+                };
+                mdi.translucent.push(
+                    mdi::IndexedDraw::new(
+                        &self.chunks[&key].mesh,
+                        draw.first..draw.first + draw.count,
+                        draw.instance,
+                    )
+                    .expect("visible terrain must have resident vertex and index ranges"),
+                );
+                mdi.translucent_indices += u64::from(draw.count);
+            }
+        }
         // First-person translucency sorts within its own material families, never
         // against world geometry. Reuse the uploaded primitive storage.
         for primitives in &mut self.first_person.transparent {
@@ -304,7 +336,7 @@ impl Renderer {
             bytemuck::cast_slice(&self.instance_data),
         );
         self.stats.visibility_ms = start.elapsed().as_secs_f64() * 1000.;
-        Ok(())
+        Ok(fog_edge)
     }
     fn draw_resident(
         &self,
@@ -356,7 +388,7 @@ impl Renderer {
             2048.,
         );
         let view_projection = projection * hurt_camera_transform(scene) * view;
-        self.prepare_visibility(scene, view_projection)?;
+        let fog_edge = self.prepare_visibility(scene, view_projection)?;
         let env = &scene.environment;
         let features = self.graphics.features();
         let fancy = features.hdr && env.sky_kind == SkyKind::Overworld;
@@ -373,7 +405,7 @@ impl Renderer {
             fov.to_radians(),
             self.config.width as f32 / self.config.height as f32,
             fancy,
-            aerial,
+            fog_edge,
             scene
                 .far
                 .covered_columns
@@ -492,12 +524,7 @@ impl Renderer {
                 f32::from(u8::from(env.dark_sky_disc)),
             ],
             sunrise: env.sunrise_color,
-            star: [
-                env.star_angle,
-                env.render_fog_start,
-                env.render_fog_end,
-                env.fog_alpha,
-            ],
+            star: [env.star_angle, fog_edge[0], fog_edge[1], env.fog_alpha],
             end_flash: [
                 env.end_flash_intensity,
                 env.end_flash_x_angle,
@@ -721,8 +748,7 @@ impl Renderer {
                         pass.set_index_buffer(self.index_arena.whole(), wgpu::IndexFormat::Uint32);
                         pass.multi_draw_indexed_indirect(
                             &batch.buffer,
-                            u64::from(range.start)
-                                * std::mem::size_of::<shadow::ShadowDraw>() as u64,
+                            u64::from(range.start) * std::mem::size_of::<mdi::IndexedDraw>() as u64,
                             range.end - range.start,
                         );
                     }
@@ -1048,20 +1074,34 @@ impl Renderer {
                 }
             } else {
                 let sorted = self.transparent_ranges[EntityMaterial::COUNT].clone();
-                for draw in &self.transparent[sorted] {
-                    let Source::Chunk(key) = draw.source else {
-                        unreachable!()
-                    };
-                    self.draw_resident(
-                        &mut pass,
-                        &self.chunks[&key].mesh,
-                        draw.first..draw.first + draw.count,
-                        draw.instance,
+                let logical = sorted.len() as u64;
+                if let Some(mdi) = self.mdi.as_ref().filter(|mdi| !mdi.translucent.is_empty()) {
+                    pass.set_vertex_buffer(0, self.vertex_arena.whole());
+                    pass.set_index_buffer(self.index_arena.whole(), wgpu::IndexFormat::Uint32);
+                    pass.multi_draw_indexed_indirect(
+                        &mdi.translucent_buffer,
+                        0,
+                        mdi.translucent.len() as u32,
                     );
-                    indices += u64::from(draw.count);
+                    indices += mdi.translucent_indices;
                     calls += 1;
+                } else {
+                    for draw in &self.transparent[sorted] {
+                        let Source::Chunk(key) = draw.source else {
+                            unreachable!()
+                        };
+                        self.draw_resident(
+                            &mut pass,
+                            &self.chunks[&key].mesh,
+                            draw.first..draw.first + draw.count,
+                            draw.instance,
+                        );
+                        indices += u64::from(draw.count);
+                        calls += 1;
+                    }
                 }
-                self.stats.terrain_translucent_draws += calls;
+                self.stats.terrain_translucent_api_calls += calls;
+                self.stats.terrain_translucent_logical_draws += logical;
                 self.stats.terrain_translucent_indices += indices;
             }
             if material == 0 {
@@ -1716,8 +1756,7 @@ mod terrain_translucency_tests {
         renderer.prepare_visibility(&scene, view).unwrap();
         assert_eq!(renderer.stats.visible_chunks, 1);
         assert_eq!(renderer.stats.fog_rejected_chunks, 1);
-        // Far terrain moves the render-distance fog out to the far distance
-        // (session), so the ordinary chunk fog end must not cull real geometry.
+        // A longer render-distance fog edge must not cull real geometry at the old edge.
         scene.environment.render_fog_start = 1984.;
         scene.environment.render_fog_end = 2048.;
         renderer.prepare_visibility(&scene, view).unwrap();

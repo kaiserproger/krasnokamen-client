@@ -706,8 +706,9 @@ impl Environment {
             fog_start: float(A::FogStart),
             fog_end: float(A::FogEnd),
             sky_fog_end: distance.min(float(A::SkyFogEnd)),
-            render_fog_start: distance - (distance / 10.).clamp(4., 64.),
+            render_fog_start: render_fog_start(distance),
             render_fog_end: distance,
+            clear_landscape: false,
             fog_alpha: 1.,
             time_of_day: self.default_clock_time() as u64,
             rain,
@@ -919,6 +920,23 @@ fn night_vision(duration: Option<i32>, partial: f32) -> f32 {
         Some(d) => 0.7 + sin(((d as f32 - partial) * std::f32::consts::PI * 0.2) as f64) * 0.3,
     }
 }
+
+fn render_fog_start(distance: f32) -> f32 {
+    distance - (distance / 10.).clamp(4., 64.)
+}
+
+impl WorldEnvironment {
+    /// World geometry shares one render-distance edge. Environmental fog is
+    /// independent and can still hide both meshes before that edge.
+    pub(crate) fn terrain_fog_edge(&self, far_distance: f32, fancy: bool) -> [f32; 2] {
+        if fancy && self.clear_landscape && far_distance > self.render_fog_end {
+            [render_fog_start(far_distance), far_distance]
+        } else {
+            [self.render_fog_start, self.render_fog_end]
+        }
+    }
+}
+
 fn setup_fog(
     out: &mut WorldEnvironment,
     v: &[Datum; COUNT],
@@ -1007,6 +1025,11 @@ fn setup_fog(
     out.fog_start = start;
     out.fog_end = end;
     out.sky_fog_end = sky;
+    out.clear_landscape = p.medium == CameraMedium::Atmospheric
+        && p.blindness_duration.is_none()
+        && !p.darkness_present
+        && !p.boss_fog
+        && out.rain == 0.;
 }
 fn apply_fog_darkness(
     out: &mut WorldEnvironment,
@@ -1119,6 +1142,72 @@ mod tests {
         setup_fog(&mut out, &v, [0.; 3], 0., 0., 128., 8, &f);
         assert_eq!(out.fog_end, 96.);
     }
+    #[test]
+    fn special_fog_keeps_the_near_edge_with_far_terrain() {
+        let v = defaults();
+        let clear = PlayerEnvironmentFacts::default();
+        for (facts, rain) in [
+            (
+                PlayerEnvironmentFacts {
+                    medium: CameraMedium::Water,
+                    ..clear
+                },
+                0.,
+            ),
+            (
+                PlayerEnvironmentFacts {
+                    medium: CameraMedium::Lava,
+                    fire_resistance: true,
+                    ..clear
+                },
+                0.,
+            ),
+            (
+                PlayerEnvironmentFacts {
+                    medium: CameraMedium::PowderSnow,
+                    ..clear
+                },
+                0.,
+            ),
+            (
+                PlayerEnvironmentFacts {
+                    blindness_duration: Some(1),
+                    ..clear
+                },
+                0.,
+            ),
+            (
+                PlayerEnvironmentFacts {
+                    darkness_present: true,
+                    ..clear
+                },
+                0.,
+            ),
+            (
+                PlayerEnvironmentFacts {
+                    boss_fog: true,
+                    ..clear
+                },
+                0.,
+            ),
+            (clear, 0.4),
+        ] {
+            let mut out = WorldEnvironment {
+                clear_landscape: true,
+                rain,
+                render_fog_start: 115.2,
+                render_fog_end: 128.,
+                ..Default::default()
+            };
+            setup_fog(&mut out, &v, [0.; 3], 0., 0., 128., 8, &facts);
+            assert_eq!(
+                out.terrain_fog_edge(768., true),
+                [115.2, 128.],
+                "{facts:?}, rain={rain}"
+            );
+        }
+    }
+
     #[test]
     fn received_timeline_tag_resolution_fails_instead_of_legacy_dimension_defaults() {
         let mut e = Environment::new();
