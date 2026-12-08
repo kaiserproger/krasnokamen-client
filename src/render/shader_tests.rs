@@ -1619,3 +1619,117 @@ fn vanilla_stars_add_their_brightness_squared() {
     // white over the sky, not half: 69-73 over a background of 8-11.
     assert!((60..=68).contains(&brightest), "{brightest}");
 }
+
+#[test]
+fn terrain_translucent_batch_preserves_order_offsets_and_direct_fallback() {
+    let _gpu_guard = crate::render::gpu_test_lock();
+    let mut renderer = pollster::block_on(Renderer::new_offscreen(
+        64,
+        64,
+        PathBuf::from(".analysis/translucent-batch-regression"),
+    ))
+    .unwrap();
+    renderer.set_graphics_preset(GraphicsPreset::Low);
+    renderer.vertex_arena = Arena::new(
+        mesh::VERTEX_BUDGET,
+        320,
+        wgpu::BufferUsages::VERTEX,
+        "translucent test vertices",
+    );
+    renderer.index_arena = Arena::new(
+        mesh::INDEX_BUDGET,
+        32,
+        wgpu::BufferUsages::INDEX,
+        "translucent test indices",
+    );
+    let mut scene = Scene {
+        environment: crate::api::WorldEnvironment {
+            fog_start: 1000.,
+            fog_end: 1024.,
+            render_fog_start: 1000.,
+            render_fog_end: 1024.,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    for i in 0..32 {
+        let z = 4. + i as f32 * 0.125;
+        let color = if i % 2 == 0 {
+            [0.8, 0.1, 0.1]
+        } else {
+            [0.1, 0.1, 0.8]
+        };
+        let mut geometry = crate::api::MeshGeometry::default();
+        for position in [[-2., -2., z], [-2., 2., z], [2., 2., z], [2., -2., z]] {
+            geometry.vertices.push(crate::api::Vertex {
+                position,
+                color,
+                normal: [0., 0., -1.],
+                alpha: 0.45,
+                uv: [-1.; 2],
+                overlay_uv: [-1.; 2],
+                overlay_tint: [1.; 3],
+                light: [-1.; 2],
+                ..crate::api::Vertex::zeroed()
+            });
+        }
+        // A zero-area opaque prefix forces a nonzero material first_index.
+        geometry.indices[0] = vec![0, 0, 0];
+        geometry.indices[2] = vec![0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0];
+        scene.chunks.insert(
+            [0, 0, i],
+            crate::api::ChunkDraw {
+                revision: 1,
+                origin: [0., 0., f64::from(i) * 16.],
+                bounds_min: [-2., -2., z],
+                bounds_max: [2., 2., z],
+                visibility: visibility::ALL_OPEN,
+                geometry: Some(Arc::new(geometry)),
+                fade_duration_ms: Some(0),
+            },
+        );
+    }
+    scene.revision = 1;
+    let center = (32 * 64 + 32) * 4;
+    for (camera_z, yaw, foreground) in [(0., 0., 0), (520., 180., 2)] {
+        scene.camera_position[2] = camera_z;
+        scene.yaw = yaw;
+        let fast = pixels(&mut renderer, &scene);
+        assert_eq!(
+            renderer.stats.terrain_translucent_api_calls,
+            if renderer.mdi.is_some() { 1 } else { 32 }
+        );
+        assert_eq!(renderer.stats.terrain_translucent_logical_draws, 32);
+        assert_eq!(renderer.stats.terrain_translucent_indices, 32 * 12);
+        renderer.set_reference_mode(true);
+        let reference = pixels(&mut renderer, &scene);
+        assert_eq!(renderer.stats.terrain_translucent_api_calls, 32);
+        assert_eq!(
+            fast, reference,
+            "indirect terrain must keep back-to-front order"
+        );
+        let background = 2 - foreground;
+        assert!(
+            i16::from(fast[center + foreground]) > i16::from(fast[center + background]) + 16,
+            "nearest colored surface must dominate, got {:?}",
+            &fast[center..center + 4]
+        );
+        renderer.set_reference_mode(false);
+    }
+    // The same renderer must discard its old batch on both small and empty frames.
+    scene.chunks.retain(|key, _| key[2] == 0);
+    scene.camera_position[2] = 0.;
+    scene.yaw = 0.;
+    scene.revision += 1;
+    let direct = pixels(&mut renderer, &scene);
+    assert_eq!(renderer.stats.terrain_translucent_api_calls, 1);
+    assert_eq!(renderer.stats.terrain_translucent_logical_draws, 1);
+    renderer.set_reference_mode(true);
+    assert_eq!(direct, pixels(&mut renderer, &scene));
+    renderer.set_reference_mode(false);
+    scene.chunks.clear();
+    scene.revision += 1;
+    pixels(&mut renderer, &scene);
+    assert_eq!(renderer.stats.terrain_translucent_api_calls, 0);
+    assert_eq!(renderer.stats.terrain_translucent_indices, 0);
+}

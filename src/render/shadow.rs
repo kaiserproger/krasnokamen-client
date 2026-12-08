@@ -62,19 +62,6 @@ pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// One `DrawIndexedIndirect` argument. Matches the `DrawIndexed` layout the
-/// main-pass `mdi.wgsl` compute shader writes, reused here so both passes
-/// share a single argument shape.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct ShadowDraw {
-    index_count: u32,
-    instance_count: u32,
-    first_index: u32,
-    base_vertex: i32,
-    first_instance: u32,
-}
-
 /// CPU-prepacked indirect arguments in the direct caster walk's order,
 /// cascade-major: `ranges[c]` indexes the draws of cascade `c`.
 /// Both materials use the same alpha-tested pipeline, so one batch per
@@ -82,7 +69,7 @@ pub(super) struct ShadowDraw {
 /// casters must not pop), only by each cascade's orthographic box and
 /// light-facing opaque groups.
 pub(super) struct ShadowBatch {
-    pub draws: Vec<ShadowDraw>,
+    pub draws: Vec<mdi::IndexedDraw>,
     pub ranges: [std::ops::Range<u32>; MAX_CASCADES],
     pub buffer: wgpu::Buffer,
     /// Per-material logical chunk-range draws the batch submits.
@@ -100,7 +87,7 @@ impl ShadowBatch {
             ranges: std::array::from_fn(|_| 0..0),
             buffer: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("shadow caster indirect arguments"),
-                size: (capacity * std::mem::size_of::<ShadowDraw>()) as u64,
+                size: (capacity * std::mem::size_of::<mdi::IndexedDraw>()) as u64,
                 usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -507,7 +494,6 @@ impl Shadow {
         if let Some(batch) = self.batch.as_mut() {
             batch.clear();
         }
-        let vertex_stride = std::mem::size_of::<TerrainVertex>() as u64;
         let count = cascades.count as usize;
         // Casters need not be inside the camera frustum (that would make
         // shadows pop) but must reach a cascade's orthographic box. Only key
@@ -590,7 +576,7 @@ impl Shadow {
                         Some(key) => &chunks[&key].mesh,
                         None => fixture.expect("fixture run without fixture"),
                     };
-                    push_shadow_draw(mesh, run, vertex_stride, batch);
+                    push_shadow_draw(mesh, run, batch);
                 }
                 batch.ranges[cascade] = first..batch.draws.len() as u32;
             }
@@ -627,28 +613,11 @@ fn outside_light_box(matrix: &Mat4, min: Vec3, max: Vec3) -> bool {
 
 /// Append the indirect argument of one caster run, preserving the exact
 /// per-section instance index (`null 0 + dynamic 1 + chunks i+2`).
-fn push_shadow_draw(
-    mesh: &ResidentMesh,
-    run: &ShadowRun,
-    vertex_stride: u64,
-    batch: &mut ShadowBatch,
-) {
-    let (Some(vertices), Some(indices)) = (mesh.vertices, mesh.indices) else {
+fn push_shadow_draw(mesh: &ResidentMesh, run: &ShadowRun, batch: &mut ShadowBatch) {
+    let Some(draw) = mdi::IndexedDraw::new(mesh, run.range.clone(), run.instance) else {
         return;
     };
-    debug_assert_eq!(
-        vertices.offset % vertex_stride,
-        0,
-        "unaligned shadow base vertex"
-    );
-    let base_vertex = (vertices.offset / vertex_stride) as i32;
-    batch.draws.push(ShadowDraw {
-        index_count: run.range.end - run.range.start,
-        instance_count: 1,
-        first_index: (indices.offset / 4) as u32 + run.range.start,
-        base_vertex,
-        first_instance: run.instance,
-    });
+    batch.draws.push(draw);
     batch.logical_draws[run.material] += 1;
     batch.submitted_indices += u64::from(run.range.end - run.range.start);
 }

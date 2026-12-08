@@ -333,14 +333,14 @@ struct FrameStats {
     // MDI honesty: `*_api_calls` counts wgpu draw invocations (one
     // `multi_draw_indexed_indirect` per non-empty terrain material);
     // `*_logical_draws` counts the visible chunk ranges those calls submit.
-    // Translucent terrain has no MDI path: api == logical there.
     terrain_opaque_api_calls: u64,
     terrain_opaque_logical_draws: u64,
     terrain_opaque_indices: u64,
     terrain_cutout_api_calls: u64,
     terrain_cutout_logical_draws: u64,
     terrain_cutout_indices: u64,
-    terrain_translucent_draws: u64,
+    terrain_translucent_api_calls: u64,
+    terrain_translucent_logical_draws: u64,
     terrain_translucent_indices: u64,
     // Fancy shadow-depth terrain: one native API batch (both materials share
     // a pipeline), or per-range direct calls; logical counts remain per material.
@@ -1606,7 +1606,8 @@ impl Renderer {
                         "terrain_cutout_api_calls": self.stats.terrain_cutout_api_calls,
                         "terrain_cutout_logical_draws": self.stats.terrain_cutout_logical_draws,
                         "terrain_cutout_indices": self.stats.terrain_cutout_indices,
-                        "terrain_translucent_draws": self.stats.terrain_translucent_draws,
+                        "terrain_translucent_api_calls": self.stats.terrain_translucent_api_calls,
+                        "terrain_translucent_logical_draws": self.stats.terrain_translucent_logical_draws,
                         "terrain_translucent_indices": self.stats.terrain_translucent_indices,
                         "shadow_terrain_api_calls": self.stats.shadow_terrain_api_calls,
                         "shadow_terrain_logical_draws": self.stats.shadow_terrain_logical_draws,

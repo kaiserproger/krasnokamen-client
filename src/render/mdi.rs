@@ -43,6 +43,37 @@ pub(super) fn section_slot(key: [i32; 3]) -> u32 {
     hash & (HISTORY_SLOTS as u32 - 1)
 }
 
+/// Indexed indirect layout shared by CPU-ordered terrain and shadow batches
+/// and the arguments written by `mdi.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct IndexedDraw {
+    pub index_count: u32,
+    pub instance_count: u32,
+    pub first_index: u32,
+    pub base_vertex: i32,
+    pub first_instance: u32,
+}
+
+impl IndexedDraw {
+    pub fn new(mesh: &ResidentMesh, range: std::ops::Range<u32>, instance: u32) -> Option<Self> {
+        if range.is_empty() {
+            return None;
+        }
+        let vertices = mesh.vertices?;
+        let indices = mesh.indices?;
+        let stride = std::mem::size_of::<TerrainVertex>() as u64;
+        assert_eq!(vertices.offset % stride, 0, "unaligned terrain base vertex");
+        Some(Self {
+            index_count: range.end - range.start,
+            instance_count: 1,
+            first_index: (indices.offset / 4) as u32 + range.start,
+            base_vertex: (vertices.offset / stride) as i32,
+            first_instance: instance,
+        })
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct Candidate {
@@ -62,21 +93,15 @@ impl Candidate {
         max: Vec3,
         slot: u32,
     ) -> Option<Self> {
-        if range.is_empty() {
-            return None;
-        }
-        let vertices = mesh.vertices?;
-        let indices = mesh.indices?;
-        let stride = std::mem::size_of::<TerrainVertex>() as u64;
-        assert_eq!(vertices.offset % stride, 0, "unaligned terrain base vertex");
+        let draw = IndexedDraw::new(mesh, range, instance)?;
         Some(Self {
             min: [min.x, min.y, min.z, f32::from_bits(slot)],
             max: [max.x, max.y, max.z, 0.],
             draw: [
-                range.end - range.start,
-                (indices.offset / 4) as u32 + range.start,
-                (vertices.offset / stride) as u32,
-                instance,
+                draw.index_count,
+                draw.first_index,
+                draw.base_vertex as u32,
+                draw.first_instance,
             ],
         })
     }
@@ -114,6 +139,10 @@ struct CounterSlot {
 
 pub(super) struct Indirect {
     pub candidates: [Vec<Candidate>; 2],
+    /// CPU back-to-front order; never fed through unordered compute compaction.
+    pub translucent: Vec<IndexedDraw>,
+    pub translucent_buffer: wgpu::Buffer,
+    pub translucent_indices: u64,
     inputs: [wgpu::Buffer; 2],
     outputs: [wgpu::Buffer; 2],
     uniforms: [wgpu::Buffer; 2],
@@ -168,7 +197,7 @@ impl Indirect {
         let outputs = std::array::from_fn(|_| {
             buffer(
                 "terrain culled indexed indirect arguments",
-                (mesh::MAX_CHUNKS * 20) as u64,
+                (mesh::MAX_CHUNKS * std::mem::size_of::<IndexedDraw>()) as u64,
                 wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::INDIRECT
                     | wgpu::BufferUsages::COPY_SRC,
@@ -289,6 +318,13 @@ impl Indirect {
         );
         Self {
             candidates: std::array::from_fn(|_| Vec::with_capacity(mesh::MAX_CHUNKS)),
+            translucent: Vec::with_capacity(mesh::MAX_CHUNKS),
+            translucent_buffer: buffer(
+                "sorted translucent terrain arguments",
+                (mesh::MAX_CHUNKS * std::mem::size_of::<IndexedDraw>()) as u64,
+                wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+            ),
+            translucent_indices: 0,
             inputs,
             outputs,
             uniforms,
@@ -535,6 +571,13 @@ impl Indirect {
                 }),
             );
         }
+        if !self.translucent.is_empty() {
+            queue.write_buffer(
+                &self.translucent_buffer,
+                0,
+                bytemuck::cast_slice(&self.translucent),
+            );
+        }
     }
 
     fn dispatch(&self, pass: &mut wgpu::ComputePass<'_>, pipeline: &wgpu::ComputePipeline) {
@@ -699,6 +742,7 @@ impl Indirect {
             .chain(&self.outputs)
             .chain(&self.uniforms)
             .chain(&self.history)
+            .chain(std::iter::once(&self.translucent_buffer))
             .map(wgpu::Buffer::size)
             .sum::<u64>()
             + pyramid
@@ -712,7 +756,8 @@ impl Indirect {
                 (std::mem::size_of_val(candidates.as_slice()) + std::mem::size_of::<CullUniform>())
                     as u64
             })
-            .sum()
+            .sum::<u64>()
+            + std::mem::size_of_val(self.translucent.as_slice()) as u64
     }
 }
 

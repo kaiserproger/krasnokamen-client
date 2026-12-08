@@ -11,6 +11,8 @@ const VEGETATION_RANGE: f32 = 128.;
 /// Blocks past a fog end a section's nearest point must lie before it is
 /// skipped as fully fogged (covers shader wave displacement and rounding).
 const FOG_MARGIN: f32 = 1.;
+// Below this count, staging indirect arguments costs more than direct submission.
+const TRANSLUCENT_BATCH_MIN: usize = 16;
 
 impl Renderer {
     fn prepare_visibility(
@@ -28,6 +30,8 @@ impl Renderer {
             for candidates in &mut mdi.candidates {
                 candidates.clear();
             }
+            mdi.translucent.clear();
+            mdi.translucent_indices = 0;
         }
         self.instance_data.push([0., 0., 0., 1.]);
         let presentation_origin = relative(scene.origin, scene.camera_position);
@@ -286,6 +290,26 @@ impl Renderer {
                 cursor += 1;
             }
             range.end = cursor;
+        }
+        let terrain = self.transparent_ranges[EntityMaterial::COUNT].clone();
+        if terrain.len() >= TRANSLUCENT_BATCH_MIN
+            && !self.reference_mode
+            && let Some(mdi) = &mut self.mdi
+        {
+            for draw in &self.transparent[terrain] {
+                let Source::Chunk(key) = draw.source else {
+                    unreachable!()
+                };
+                mdi.translucent.push(
+                    mdi::IndexedDraw::new(
+                        &self.chunks[&key].mesh,
+                        draw.first..draw.first + draw.count,
+                        draw.instance,
+                    )
+                    .expect("visible terrain must have resident vertex and index ranges"),
+                );
+                mdi.translucent_indices += u64::from(draw.count);
+            }
         }
         // First-person translucency sorts within its own material families, never
         // against world geometry. Reuse the uploaded primitive storage.
@@ -724,8 +748,7 @@ impl Renderer {
                         pass.set_index_buffer(self.index_arena.whole(), wgpu::IndexFormat::Uint32);
                         pass.multi_draw_indexed_indirect(
                             &batch.buffer,
-                            u64::from(range.start)
-                                * std::mem::size_of::<shadow::ShadowDraw>() as u64,
+                            u64::from(range.start) * std::mem::size_of::<mdi::IndexedDraw>() as u64,
                             range.end - range.start,
                         );
                     }
@@ -1051,20 +1074,34 @@ impl Renderer {
                 }
             } else {
                 let sorted = self.transparent_ranges[EntityMaterial::COUNT].clone();
-                for draw in &self.transparent[sorted] {
-                    let Source::Chunk(key) = draw.source else {
-                        unreachable!()
-                    };
-                    self.draw_resident(
-                        &mut pass,
-                        &self.chunks[&key].mesh,
-                        draw.first..draw.first + draw.count,
-                        draw.instance,
+                let logical = sorted.len() as u64;
+                if let Some(mdi) = self.mdi.as_ref().filter(|mdi| !mdi.translucent.is_empty()) {
+                    pass.set_vertex_buffer(0, self.vertex_arena.whole());
+                    pass.set_index_buffer(self.index_arena.whole(), wgpu::IndexFormat::Uint32);
+                    pass.multi_draw_indexed_indirect(
+                        &mdi.translucent_buffer,
+                        0,
+                        mdi.translucent.len() as u32,
                     );
-                    indices += u64::from(draw.count);
+                    indices += mdi.translucent_indices;
                     calls += 1;
+                } else {
+                    for draw in &self.transparent[sorted] {
+                        let Source::Chunk(key) = draw.source else {
+                            unreachable!()
+                        };
+                        self.draw_resident(
+                            &mut pass,
+                            &self.chunks[&key].mesh,
+                            draw.first..draw.first + draw.count,
+                            draw.instance,
+                        );
+                        indices += u64::from(draw.count);
+                        calls += 1;
+                    }
                 }
-                self.stats.terrain_translucent_draws += calls;
+                self.stats.terrain_translucent_api_calls += calls;
+                self.stats.terrain_translucent_logical_draws += logical;
                 self.stats.terrain_translucent_indices += indices;
             }
             if material == 0 {

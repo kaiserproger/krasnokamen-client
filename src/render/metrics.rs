@@ -248,7 +248,9 @@ impl Renderer {
         target["terrain_cutout_api_calls"] = json!(self.stats.terrain_cutout_api_calls);
         target["terrain_cutout_logical_draws"] = json!(self.stats.terrain_cutout_logical_draws);
         target["terrain_cutout_indices"] = json!(self.stats.terrain_cutout_indices);
-        target["terrain_translucent_draws"] = json!(self.stats.terrain_translucent_draws);
+        target["terrain_translucent_api_calls"] = json!(self.stats.terrain_translucent_api_calls);
+        target["terrain_translucent_logical_draws"] =
+            json!(self.stats.terrain_translucent_logical_draws);
         target["terrain_translucent_indices"] = json!(self.stats.terrain_translucent_indices);
         target["shadow_terrain_api_calls"] = json!(self.stats.shadow_terrain_api_calls);
         target["shadow_terrain_logical_draws"] = json!(self.stats.shadow_terrain_logical_draws);
