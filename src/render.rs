@@ -843,6 +843,7 @@ impl Renderer {
         // forces the session's CPU generator instead.
         let far = far::FarTerrain::new(
             &device,
+            &camera,
             far_generate::supported(
                 adapter_info.device_type,
                 downlevel

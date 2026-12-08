@@ -13,17 +13,9 @@ struct Far {
     camera: vec4<f32>,
     // xy: mask texel of the camera chunk, z: mask side in chunks, w: 1 = mask on.
     mask: vec4<i32>,
-    // x, y: environmental fog start/end (spherical distance), z: daylight
-    // brightness, w: 1 = linear output (Fancy: fog dissolves into the sky).
-    fog: vec4<f32>,
-    // x, y: the loaded terrain's render edge (cylindrical distance), z: fog
-    // alpha, w: Fancy aerial-perspective coefficient (0 = none).
-    edge: vec4<f32>,
-    // rgb: fog colour, the non-Fancy fog target.
-    fog_color: vec4<f32>,
     // xy: camera block x/z; slot origins subtract it in integers.
     anchor: vec4<i32>,
-    // xy: camera position inside its block.
+    // xy: camera position inside its block, z: daylight, w: unextended fog end.
     fraction: vec4<f32>,
 };
 
@@ -33,6 +25,7 @@ struct Far {
 @group(0) @binding(3) var<storage, read> faces: array<u32>;
 // xy: tile origin (blocks), z: level.
 @group(0) @binding(4) var<storage, read> slots: array<vec4<i32>>;
+@group(0) @binding(5) var<uniform> camera: Camera;
 
 struct FarOut {
     @builtin(position) clip: vec4<f32>,
@@ -121,11 +114,6 @@ fn far_vertex(@builtin(vertex_index) vertex: u32) -> FarOut {
     return out;
 }
 
-fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
-    return select(pow((max(color, vec3<f32>(0.0)) + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)),
-        color / 12.92, color <= vec3<f32>(0.04045));
-}
-
 fn linear_fog(distance: f32, start: f32, end: f32) -> f32 {
     if distance <= start { return 0.0; }
     if distance >= end { return 1.0; }
@@ -143,18 +131,27 @@ fn far_fragment(in: FarOut) -> @location(0) vec4<f32> {
             }
         }
     }
-    var color = in.color * far.fog.z;
-    // The loaded terrain's fog (shader.wgsl `fogged`), so both meet seamlessly.
+    let color = in.color * far.fraction.z;
+    // The loaded terrain's fog (shader.wgsl `fogged`), using the same ranges.
     let spherical = length(in.relative);
     let cylindrical = max(length(in.relative.xz), abs(in.relative.y));
-    let fog = max(linear_fog(spherical, far.fog.x, far.fog.y),
-        linear_fog(cylindrical, far.edge.x, far.edge.y)) * far.edge.z;
-    if far.fog.w > 0.5 {
-        let aerial = (1.0 - exp(-spherical * far.edge.w)) * far.edge.z;
-        let haze = max(max(fog, smoothstep(far.fog.y * 0.24, far.fog.y, spherical) * 0.72), aerial);
+    let fog = max(linear_fog(spherical, camera.fog.w, camera.sky.w),
+        linear_fog(cylindrical, camera.star.y, camera.star.z)) * camera.star.w;
+    if camera.fancy.x > 0.5 {
+        let aerial = (1.0 - exp(-spherical * camera.atmosphere.y)) * camera.star.w;
+        let haze = max(max(fog, smoothstep(camera.sky.w * 0.24, camera.sky.w, spherical) * 0.72), aerial);
+        if camera.star.z > far.fraction.w {
+            // The nearest surface wins the far depth test. Fog it toward the
+            // sky, not toward any farther tile already in the color buffer.
+            if haze >= 1.0 {
+                discard;
+            }
+            let ray = normalize(in.relative + vec3<f32>(0.0, 0.00001, 0.0));
+            return vec4<f32>(mix(srgb_to_linear(color), atmosphere_sky(ray), haze), 1.0);
+        }
         // Fancy terrain fades into the atmosphere sky along its ray, which is
         // the sky pixel already drawn behind this pass.
         return vec4<f32>(srgb_to_linear(color), 1.0 - haze);
     }
-    return vec4<f32>(mix(color, far.fog_color.rgb, fog), 1.0);
+    return vec4<f32>(mix(color, camera.fog.rgb, fog), 1.0);
 }

@@ -38,16 +38,24 @@ pub(super) struct Features {
 /// Shadow cascades never exceed this; `shader.wgsl` mirrors it.
 pub(super) const MAX_CASCADES: usize = 3;
 
-/// `shader.wgsl` plus the shared atmosphere functions it calls and the GPU crowd
-/// vertex stages (`entity_instancing.wgsl`), which leave through its `source_out`.
+/// Shared world camera, atmosphere, materials and GPU crowd vertex stages.
 pub(super) fn main_shader_source() -> String {
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
+        include_str!("world_camera.wgsl"),
         include_str!("../shader.wgsl"),
         include_str!("atmosphere.wgsl"),
         super::entity_instancing::vertex_source()
     )
 }
+
+pub(super) const FAR_SHADER: &str = concat!(
+    include_str!("world_camera.wgsl"),
+    "\n",
+    include_str!("far.wgsl"),
+    "\n",
+    include_str!("atmosphere.wgsl"),
+);
 
 const JITTER_SAMPLES: u32 = 8;
 /// Largest jitter in pixels. The Hi-Z occlusion test has 0.5 px of slack, so

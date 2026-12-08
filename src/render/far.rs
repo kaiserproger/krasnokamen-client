@@ -9,8 +9,8 @@
 //! after the sky with its own projection (far plane past the far distance)
 //! and a cleared depth buffer; the opaque pass clears depth again, so real
 //! chunks always draw over it. Fragments over loaded chunk columns are
-//! discarded (seam) and the rest take the loaded terrain's fog: Fancy fog
-//! by alpha into the sky drawn behind, otherwise toward the fog colour.
+//! discarded at the handoff. Extended clear terrain fogs directly toward the
+//! same atmosphere as loaded terrain; other views retain their old blending.
 //!
 //! Budgets: at most `CAPACITY` resident tiles (`CAPACITY * 5.2 KiB` of GPU
 //! memory) and `UPLOADS_PER_FRAME` tile writes per frame.
@@ -39,14 +39,9 @@ struct Uniform {
     view_projection: [f32; 16],
     camera: [f32; 4],
     mask: [i32; 4],
-    /// Environmental fog start/end, daylight, linear output.
-    fog: [f32; 4],
-    /// Shared terrain edge fog start/end, fog alpha, aerial coefficient.
-    edge: [f32; 4],
-    fog_color: [f32; 4],
     /// Camera block x, z: slot origins subtract it exactly in integers.
     anchor: [i32; 4],
-    /// Camera position inside its block (x, z).
+    /// Camera block fraction (xy), daylight and unextended fog end.
     fraction: [f32; 4],
 }
 
@@ -104,10 +99,10 @@ pub(super) struct FarTerrain {
 }
 
 impl FarTerrain {
-    pub fn new(device: &wgpu::Device, compute: bool) -> Self {
+    pub fn new(device: &wgpu::Device, camera: &wgpu::Buffer, compute: bool) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("far terrain"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("far.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::graphics::FAR_SHADER.into()),
         });
         let storage = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -145,6 +140,16 @@ impl FarTerrain {
                 },
                 storage(3),
                 storage(4),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
             ],
         });
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
@@ -212,6 +217,10 @@ impl FarTerrain {
                     binding: 4,
                     resource: slot_info.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: camera.as_entire_binding(),
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -277,8 +286,7 @@ impl FarTerrain {
     }
 
     /// Sync tiles, cull them and write this frame's uniform. Returns whether
-    /// the pass has anything to draw. `linear_output` is the Fancy path and
-    /// `aerial` and `fog_edge` are shared with the loaded terrain shader.
+    /// the pass has anything to draw. `fog_edge` is the camera uniform's edge.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -288,7 +296,6 @@ impl FarTerrain {
         fov_y: f32,
         aspect: f32,
         linear_output: bool,
-        aerial: f32,
         fog_edge: [f32; 2],
         resident_columns: impl Iterator<Item = [i32; 2]>,
     ) -> bool {
@@ -397,20 +404,12 @@ impl FarTerrain {
                 SKIRT,
             ],
             mask: [MASK as i32 / 2, MASK as i32 / 2, MASK as i32, 1],
-            fog: [
-                env.fog_start,
-                env.fog_end,
-                daylight,
-                f32::from(u8::from(linear_output)),
-            ],
-            edge: [fog_edge[0], fog_edge[1], env.fog_alpha, aerial],
-            fog_color: [env.fog_color[0], env.fog_color[1], env.fog_color[2], 1.],
             anchor: [anchor[0] as i32, anchor[1] as i32, 0, 0],
             fraction: [
                 (camera[0] - anchor[0]) as f32,
                 (camera[2] - anchor[1]) as f32,
-                0.,
-                0.,
+                daylight,
+                env.render_fog_end,
             ],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));

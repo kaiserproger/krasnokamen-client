@@ -381,7 +381,6 @@ impl Renderer {
             fov.to_radians(),
             self.config.width as f32 / self.config.height as f32,
             fancy,
-            aerial,
             fog_edge,
             scene
                 .far

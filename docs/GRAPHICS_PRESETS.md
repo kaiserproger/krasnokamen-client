@@ -50,6 +50,8 @@ pixel the sky drew behind it), and water's reflection fallback.
 In clear Overworld air, loaded and far terrain share a fade at the active far-terrain
 distance instead of the near chunk radius. The environmental fog and aerial haze are
 unchanged, as are Low, rain, fluids, powder snow and effects that restrict visibility.
+The distance haze mixes with the same atmosphere as loaded terrain, so overlapping
+far ridges don't show through the terrain that hides them.
 
 Water tint uses the received sky-and-block lightmap, like the underlying terrain. Sky reflections
 and glints use the sky-only lightmap component, so block lights can illuminate water without

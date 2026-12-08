@@ -489,6 +489,72 @@ fn clear_far_terrain_reaches_beyond_the_near_edge_and_hands_off_to_loaded_mesh()
     );
 }
 
+#[test]
+fn farther_tiles_do_not_tint_the_nearest_fogged_surface() {
+    let mut renderer = offscreen("landscape-overlap");
+    renderer.set_graphics_preset(GraphicsPreset::Medium);
+    let tile = |z, color| {
+        let mut data = [0u32; crate::far::WORDS];
+        for sample in data.chunks_exact_mut(2) {
+            sample[0] = crate::far::pack(63, crate::far::Source::Received);
+            sample[1] = u32::from_le_bytes(color);
+        }
+        crate::api::FarTileDraw {
+            level: 2,
+            x: 0,
+            z,
+            revision: 1,
+            data: Arc::new(data),
+        }
+    };
+    let mut scene = Scene {
+        environment: crate::api::WorldEnvironment {
+            fog_start: 0.,
+            fog_end: 1024.,
+            render_fog_start: 57.6,
+            render_fog_end: 64.,
+            clear_landscape: true,
+            ..overworld(0., 180.)
+        },
+        far: crate::api::FarScene {
+            distance: 384.,
+            revision: 1,
+            tiles: Vec::from([tile(0, [240, 20, 20, 255]), tile(1, [20, 240, 20, 255])]),
+            ..Default::default()
+        },
+        ..transparent_atlas()
+    };
+    // From either camera the center ray crosses both tile skirts, but their
+    // depth order reverses. This catches farther-first compositing regardless
+    // of the slot map's unchanged iteration order across the two draws.
+    let poses = [(-100., 0.), (228., 180.)];
+    let mut from = |scene: &mut Scene, i: usize| {
+        let (z, yaw) = poses[i];
+        scene.camera_position = [32., 52., z];
+        scene.yaw = yaw;
+        pixels(&mut renderer, scene)
+    };
+    let both = [from(&mut scene, 0), from(&mut scene, 1)];
+    let north = scene.far.tiles.pop().unwrap();
+    scene.far.revision += 1;
+    let red = from(&mut scene, 0);
+    scene.far.tiles[0] = north;
+    scene.far.revision += 1;
+    let green = from(&mut scene, 1);
+    assert!(
+        i32::from(red[CENTER]) - i32::from(red[CENTER + 1]) > 40
+            && i32::from(green[CENTER + 1]) - i32::from(green[CENTER]) > 40,
+        "both foreground cliffs must be visible"
+    );
+    for (both, alone) in both.iter().zip([red, green]) {
+        assert_eq!(
+            rgb(both, CENTER),
+            rgb(&alone, CENTER),
+            "the hidden tile tinted the nearer cliff"
+        );
+    }
+}
+
 /// Left-half depth occluder + sky elsewhere, run through the real post chain.
 fn god_ray_frame(renderer: &Renderer, ray_color: [f32; 3]) -> Vec<u8> {
     let device = &renderer.device;

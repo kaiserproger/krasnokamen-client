@@ -1,7 +1,7 @@
 // Analytic single-scattering atmosphere shared by the sky pass, terrain fog
 // (so distant terrain fades into the exact sky pixel behind it) and water
-// reflection fallback. Appended to shader.wgsl; uses its `camera` uniform and
-// `srgb_to_linear`.
+// reflection fallback. Uses the composed shader's `camera` and the shared
+// `srgb_to_linear` from world_camera.wgsl.
 //
 // Model: Rayleigh + Mie scattering with a Kasten-Young air mass for the view
 // and light paths, evaluated for the sun and for the moon (moon = same law,
