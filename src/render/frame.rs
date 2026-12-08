@@ -13,7 +13,11 @@ const VEGETATION_RANGE: f32 = 128.;
 const FOG_MARGIN: f32 = 1.;
 
 impl Renderer {
-    fn prepare_visibility(&mut self, scene: &Scene, view_projection: Mat4) -> Result<(), String> {
+    fn prepare_visibility(
+        &mut self,
+        scene: &Scene,
+        view_projection: Mat4,
+    ) -> Result<[f32; 2], String> {
         let start = Instant::now();
         self.visible.clear();
         for runs in &mut self.terrain_runs {
@@ -81,13 +85,17 @@ impl Renderer {
         // (full strength, ramp present). Only the Fancy overworld shades far
         // terrain with the sky ray; elsewhere fog colour differs from the sky.
         let env = &scene.environment;
-        let fully_fogged = !self.reference_mode
-            && self.graphics.features().hdr
-            && env.sky_kind == SkyKind::Overworld
-            && env.fog_alpha >= 1.;
+        let fancy = self.graphics.features().hdr && env.sky_kind == SkyKind::Overworld;
+        // Until the first far tile is available, keep the ordinary view edge.
+        let far_distance = if scene.far.tiles.is_empty() {
+            0.
+        } else {
+            scene.far.distance
+        };
+        let fog_edge = env.terrain_fog_edge(far_distance, fancy);
+        let fully_fogged = !self.reference_mode && fancy && env.fog_alpha >= 1.;
         let fog_sphere = (env.fog_start < env.fog_end).then_some(env.fog_end + FOG_MARGIN);
-        let fog_cylinder =
-            (env.render_fog_start < env.render_fog_end).then_some(env.render_fog_end + FOG_MARGIN);
+        let fog_cylinder = (fog_edge[0] < fog_edge[1]).then_some(fog_edge[1] + FOG_MARGIN);
         self.fading_columns.clear();
         for (&key, chunk) in &mut self.chunks {
             if chunk.fade_duration_ms.is_none() {
@@ -304,7 +312,7 @@ impl Renderer {
             bytemuck::cast_slice(&self.instance_data),
         );
         self.stats.visibility_ms = start.elapsed().as_secs_f64() * 1000.;
-        Ok(())
+        Ok(fog_edge)
     }
     fn draw_resident(
         &self,
@@ -356,7 +364,7 @@ impl Renderer {
             2048.,
         );
         let view_projection = projection * hurt_camera_transform(scene) * view;
-        self.prepare_visibility(scene, view_projection)?;
+        let fog_edge = self.prepare_visibility(scene, view_projection)?;
         let env = &scene.environment;
         let features = self.graphics.features();
         let fancy = features.hdr && env.sky_kind == SkyKind::Overworld;
@@ -374,6 +382,7 @@ impl Renderer {
             self.config.width as f32 / self.config.height as f32,
             fancy,
             aerial,
+            fog_edge,
             scene
                 .far
                 .covered_columns
@@ -492,12 +501,7 @@ impl Renderer {
                 f32::from(u8::from(env.dark_sky_disc)),
             ],
             sunrise: env.sunrise_color,
-            star: [
-                env.star_angle,
-                env.render_fog_start,
-                env.render_fog_end,
-                env.fog_alpha,
-            ],
+            star: [env.star_angle, fog_edge[0], fog_edge[1], env.fog_alpha],
             end_flash: [
                 env.end_flash_intensity,
                 env.end_flash_x_angle,
@@ -1716,8 +1720,7 @@ mod terrain_translucency_tests {
         renderer.prepare_visibility(&scene, view).unwrap();
         assert_eq!(renderer.stats.visible_chunks, 1);
         assert_eq!(renderer.stats.fog_rejected_chunks, 1);
-        // Far terrain moves the render-distance fog out to the far distance
-        // (session), so the ordinary chunk fog end must not cull real geometry.
+        // A longer render-distance fog edge must not cull real geometry at the old edge.
         scene.environment.render_fog_start = 1984.;
         scene.environment.render_fog_end = 2048.;
         renderer.prepare_visibility(&scene, view).unwrap();

@@ -342,6 +342,8 @@ pub struct WorldEnvironment {
     pub sky_fog_end: f32,
     pub render_fog_start: f32,
     pub render_fog_end: f32,
+    /// Whether the regular near edge can move out to far terrain in the shader presets.
+    pub clear_landscape: bool,
     pub fog_alpha: f32,
     pub time_of_day: u64,
     pub rain: f32,
@@ -378,6 +380,7 @@ impl Default for WorldEnvironment {
             sky_fog_end: 128.,
             render_fog_start: 48.,
             render_fog_end: 128.,
+            clear_landscape: false,
             fog_alpha: 1.,
             time_of_day: 6000,
             rain: 0.,

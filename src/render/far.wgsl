@@ -16,7 +16,7 @@ struct Far {
     // x, y: environmental fog start/end (spherical distance), z: daylight
     // brightness, w: 1 = linear output (Fancy: fog dissolves into the sky).
     fog: vec4<f32>,
-    // x, y: render-distance fog start/end (cylindrical distance), z: fog
+    // x, y: the loaded terrain's render edge (cylindrical distance), z: fog
     // alpha, w: Fancy aerial-perspective coefficient (0 = none).
     edge: vec4<f32>,
     // rgb: fog colour, the non-Fancy fog target.

@@ -1194,41 +1194,26 @@ in `terrain_extraction`; render-thread upload/sort/encode times are separate.
 Idle advances publish one observation snapshot; the task-completion path only
 publishes a second snapshot when there are pending tasks that can change state.
 
-## Fancy world shaders
+## World shaders
 
-The video setting **Shaders: Fancy / Off** defaults to Fancy. Fancy is an
-authored renderer path, not a Minecraft shader-pack loader: Overworld terrain
-and depth-writing entity materials cast a single 2048² sun/moon shadow map
-around the camera (80-block half-width, 3×3 comparison-filtered PCF). Nearby
-off-camera terrain remains a caster. Received lightmaps remain the source of
-local/block illumination. Water uses animated normals, Fresnel sky reflection,
-sun/moon highlights and a tint based on the opaque depth behind its surface.
-Leaves and rooted grass/flowers/crops carry explicit mesher material tags;
-the same vertex animation runs in the color and shadow passes.
+Video → Graphics defaults to Low, the vanilla look. Medium and High are
+authored shader looks, not a shader-pack loader. See [Graphics presets](GRAPHICS_PRESETS.md)
+for the shadow cascades, atmosphere and water features in each preset. Received
+lightmaps still supply local illumination, and UI is not bloomed or tonemapped.
+The Video VSync setting switches between FIFO and the backend's non-vsync
+fallback mode without recreating the device.
 
-The world resolves through an `Rgba16Float` target, half-resolution bright
-bloom and ACES display mapping before outlines/HUD/menus. UI is never bloomed
-or tonemapped. Off disables the shadow pass, waving, water shading and bloom;
-its world colors pass through to the existing display-encoded target. Other
-dimensions retain the vanilla-like path. The Video VSync setting switches
-between FIFO and the backend's non-vsync fallback mode without recreating the
-device.
-
-For shader A/B evidence, keep one instance, position, look, window resolution,
-view distance, weather and source geometry fixed; toggle only Shaders. Save
-completed captures and raw `gpu_timestamps` samples for both states. Added
-timestamp passes are `directional_shadow`, `bloom_horizontal`,
-`bloom_vertical`, and `aces_tonemap` (the Off copy uses the last slot too).
-These are render-pass device times, not wall FPS or a GPU queue latency claim.
+For graphics A/B evidence, hold the position, look, resolution, near/far
+distance, weather and source geometry fixed. Save completed captures and raw
+`gpu_timestamps` samples for each state. These are render-pass device times,
+not wall FPS or GPU queue latency.
 `frame_span_ms` additionally spans the first-to-last render timestamp, including
 the inter-pass opaque-depth copy used by water (but not queue wait or capture).
 Captures also expose the existing `submitted_frame_interval_ms` counter with its
 `frame_interval_sample_frame_id`; this is the preceding submitted frame, not a
 claim that capture/readback/PNG work is free or that display scanout was measured.
-Single-cascade shadows intentionally fade near the map boundary; there are no
-screen-space reflections, volumetric clouds or shader-pack compatibility.
-Actual-window shader evidence remains separate from the offscreen GPU toggle
-and UI-preservation regression.
+Actual-window evidence with a real landscape remains separate from offscreen GPU
+regressions for near/far fog, material and UI output.
 
 ## Terrain meshing and section visibility
 

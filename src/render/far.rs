@@ -41,7 +41,7 @@ struct Uniform {
     mask: [i32; 4],
     /// Environmental fog start/end, daylight, linear output.
     fog: [f32; 4],
-    /// Render-distance fog start/end, fog alpha, aerial coefficient.
+    /// Shared terrain edge fog start/end, fog alpha, aerial coefficient.
     edge: [f32; 4],
     fog_color: [f32; 4],
     /// Camera block x, z: slot origins subtract it exactly in integers.
@@ -277,8 +277,8 @@ impl FarTerrain {
     }
 
     /// Sync tiles, cull them and write this frame's uniform. Returns whether
-    /// the pass has anything to draw. `linear_output` is the Fancy path;
-    /// `aerial` its aerial-perspective coefficient (shader.wgsl `fogged`).
+    /// the pass has anything to draw. `linear_output` is the Fancy path and
+    /// `aerial` and `fog_edge` are shared with the loaded terrain shader.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
@@ -289,6 +289,7 @@ impl FarTerrain {
         aspect: f32,
         linear_output: bool,
         aerial: f32,
+        fog_edge: [f32; 2],
         resident_columns: impl Iterator<Item = [i32; 2]>,
     ) -> bool {
         let far = &scene.far;
@@ -346,7 +347,7 @@ impl FarTerrain {
         let fogged_out = if linear_output && env.fog_alpha >= 1. {
             [
                 (env.fog_start < env.fog_end).then_some(env.fog_end),
-                (env.render_fog_start < env.render_fog_end).then_some(env.render_fog_end),
+                (fog_edge[0] < fog_edge[1]).then_some(fog_edge[1]),
             ]
             .into_iter()
             .flatten()
@@ -402,12 +403,7 @@ impl FarTerrain {
                 daylight,
                 f32::from(u8::from(linear_output)),
             ],
-            edge: [
-                env.render_fog_start,
-                env.render_fog_end,
-                env.fog_alpha,
-                aerial,
-            ],
+            edge: [fog_edge[0], fog_edge[1], env.fog_alpha, aerial],
             fog_color: [env.fog_color[0], env.fog_color[1], env.fog_color[2], 1.],
             anchor: [anchor[0] as i32, anchor[1] as i32, 0, 0],
             fraction: [
