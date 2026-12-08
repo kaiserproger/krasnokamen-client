@@ -1375,11 +1375,16 @@ mod debug_tests {
     fn observing_boat_ground_scan_twice_does_not_change_world() {
         let mut session = crate::session::mining_start_tests::session();
         session.player.boat_ground_scan = Some(crate::player::vehicle::GroundScanObservation::new(
-            [1, 2, 3], [4, 5, 6],
+            [1, 2, 3],
+            [4, 5, 6],
         ));
         let blocks = session.world.block_revision();
         let lifecycle = session.world.chunk_lifecycle_revision();
-        let chunks: Vec<_> = session.world.chunks().map(|(pos, chunk)| (*pos, chunk.clone())).collect();
+        let chunks: Vec<_> = session
+            .world
+            .chunks()
+            .map(|(pos, chunk)| (*pos, chunk.clone()))
+            .collect();
         let first = session.minecraft_observation();
         let second = session.minecraft_observation();
         assert_eq!(first["boat_ground_scan"], second["boat_ground_scan"]);
@@ -1389,7 +1394,12 @@ mod debug_tests {
         assert_eq!(session.world.chunk_lifecycle_revision(), lifecycle);
         assert_eq!(session.world.chunk_count(), chunks.len());
         for (pos, before) in chunks {
-            let after = session.world.chunks().find(|(key, _)| **key == pos).unwrap().1;
+            let after = session
+                .world
+                .chunks()
+                .find(|(key, _)| **key == pos)
+                .unwrap()
+                .1;
             assert!(std::sync::Arc::ptr_eq(&before, after));
         }
     }

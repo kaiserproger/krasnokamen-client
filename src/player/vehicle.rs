@@ -54,9 +54,12 @@ impl GroundScanObservation {
 
     fn note_unheld(&mut self, cell: [i32; 3]) {
         let column = [cell[0].div_euclid(16), cell[2].div_euclid(16)];
-        if self.unheld_cells.iter().flatten().any(|seen| {
-            [seen[0].div_euclid(16), seen[2].div_euclid(16)] == column
-        }) {
+        if self
+            .unheld_cells
+            .iter()
+            .flatten()
+            .any(|seen| [seen[0].div_euclid(16), seen[2].div_euclid(16)] == column)
+        {
             return;
         }
         if let Some(slot) = self.unheld_cells.iter_mut().find(|slot| slot.is_none()) {
@@ -1261,7 +1264,10 @@ impl Player {
                     // A cell of an unheld chunk is one solid cube on the server, and its
                     // default solid properties (friction 0.6) are the contact it forms.
                     let Some(s) = world.block(p) else {
-                        if world.chunk([p[0].div_euclid(16), p[2].div_euclid(16)]).is_none() {
+                        if world
+                            .chunk([p[0].div_euclid(16), p[2].div_euclid(16)])
+                            .is_none()
+                        {
                             self.boat_ground_scan.as_mut().unwrap().note_unheld(p);
                         }
                         let cube = Bounds {
@@ -2121,9 +2127,12 @@ mod tests {
         assert_eq!(scan.max_exclusive, [19, 2, 2]);
         assert_eq!(scan.reply, "land");
         assert!(!scan.truncated);
-        assert!(scan.unheld_cells.iter().flatten().any(|cell| {
-            cell[0].div_euclid(16) == 1 && cell[2].div_euclid(16) == 0
-        }));
+        assert!(
+            scan.unheld_cells
+                .iter()
+                .flatten()
+                .any(|cell| { cell[0].div_euclid(16) == 1 && cell[2].div_euclid(16) == 0 })
+        );
     }
 
     #[test]

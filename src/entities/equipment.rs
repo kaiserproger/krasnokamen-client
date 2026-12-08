@@ -1146,9 +1146,12 @@ mod tests {
                     // The stirrup straps are vanilla saddle parts the base rig does not have:
                     // they hang from `head_parts`, so their frame continues that joint.
                     None => {
-                        let parent = bone
-                            .parent
-                            .unwrap_or_else(|| panic!("overlay bone {} without a base counterpart must be nested", bone.name));
+                        let parent = bone.parent.unwrap_or_else(|| {
+                            panic!(
+                                "overlay bone {} without a base counterpart must be nested",
+                                bone.name
+                            )
+                        });
                         let anchor = horse.part_by_name[&overlay.bones[parent].name];
                         assert_eq!(
                             overlay_transforms[parent], base_transforms[anchor],
